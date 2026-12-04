@@ -502,6 +502,9 @@ def summarise_url(url, docs):
         docs, key=lambda d: (d.get("categories", {}).get("performance") or {}).get("score") or 0)
     ref = ranked_docs[len(ranked_docs) // 2]
     apps = load_apps()
+    ref_metrics = ((((ref.get("audits") or {}).get("metrics") or {}).get("details") or {})
+                   .get("items") or [{}])[0]
+    out["observed_lcp_ms"] = ref_metrics.get("observedLargestContentfulPaint")
 
     for audit_id, audit in sorted((ref.get("audits") or {}).items()):
         if audit_id in DIAGNOSTICS:
@@ -677,11 +680,20 @@ def audit_states(docs):
 def _check_lcp_consistency(out):
     """Flag when the LCP phase breakdown does not add up to the measured LCP.
 
-    lcp-breakdown-insight attributes the phases of one LCP candidate. When the
-    page's real LCP lands much later (late-loading hero, a shift that promotes a
-    new element), the phases sum to a fraction of the metric. Reporting 'LCP
-    dominated by element render delay (296ms)' while LCP is 10968ms would send
-    someone to optimize the wrong 5% of the problem.
+    Two causes, and they need different next steps:
+
+    1. Simulated vs observed. Under the default throttlingMethod=simulate the
+       LCP metric is a Lantern estimate, but lcp-breakdown-insight is computed
+       from the observed, unthrottled trace. Its phases then sum to the
+       observed LCP (metrics.observedLargestContentfulPaint), not the metric.
+       The element is right; the proportions under throttling are not.
+       Verified 2026-12-04 on a live store: 6 of 6 runs had phases equal to the
+       observed LCP to the millisecond, at 7-20% of the simulated LCP.
+    2. A different candidate. The phases match neither number: the breakdown
+       describes an earlier candidate than the one that won.
+
+    Either way, reporting 'LCP dominated by element render delay (296ms)' while
+    LCP is 10968ms would send someone to optimize the wrong 5% of the problem.
     """
     lcp = (out.get("metrics") or {}).get("LCP", {}).get("median")
     if not isinstance(lcp, (int, float)):
@@ -699,11 +711,22 @@ def _check_lcp_consistency(out):
         if total and total < lcp * 0.6:
             f["headline"] = (f"{f['headline']} - but these phases sum to {round(total)}ms "
                              f"against a measured LCP of {round(lcp)}ms")
-            f["evidence"].append(
-                f"INCONSISTENT: phases account for only {round(100 * total / lcp)}% of LCP. "
-                "The breakdown is describing an earlier LCP candidate than the one that won. "
-                "Do not optimize these phases; trace the real LCP element with "
-                "chrome-devtools-mcp (performance_start_trace, then LCPBreakdown).")
+            observed = out.get("observed_lcp_ms")
+            probe = ("Run lcp_probe.py on this URL: it names the winning element under 4x CPU / "
+                     "slow 4G and splits its LCP into phases that add up. chrome-devtools-mcp "
+                     "(performance_start_trace, then LCPBreakdown) gives a full trace if installed.")
+            if isinstance(observed, (int, float)) and observed and abs(total - observed) <= 0.05 * observed:
+                f["evidence"].append(
+                    f"INCONSISTENT: phases account for only {round(100 * total / lcp)}% of LCP. "
+                    f"They sum to the unthrottled observed LCP ({round(observed)}ms); the "
+                    f"{round(lcp)}ms metric is simulated. The element is probably right, but "
+                    "these proportions are not the ones a throttled visitor gets. " + probe)
+            else:
+                f["evidence"].append(
+                    f"INCONSISTENT: phases account for only {round(100 * total / lcp)}% of LCP "
+                    "and match neither the simulated nor the observed LCP. The breakdown is "
+                    "describing an earlier LCP candidate than the one that won. Do not "
+                    "optimize these phases. " + probe)
             f["severity"] = "P1"
 
 

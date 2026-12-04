@@ -56,7 +56,7 @@ npx skills add https://github.com/kgelster/ecom-cwv-audit --skill cwv-audit
 ## Pairs with
 
 - [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) for generic, platform-independent LCP/INP/CLS fix knowledge. This skill deliberately does not repeat it.
-- [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) for element-level traces, and the only lab path to INP (it can script an interaction).
+- [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) for element-level traces, and the only lab path to INP (it can script an interaction). Without it, `lcp_probe.py` (needs `pip install playwright`, like `cls_probe.py`) names the element that wins LCP under 4x CPU and slow 4G, with four LCP phases that add up. Use it when `merge_findings.py` marks the Lighthouse breakdown INCONSISTENT.
 - [ecom-a11y-audit](https://github.com/kgelster/ecom-a11y-audit) and [ecom-cookie-audit](https://github.com/kgelster/ecom-cookie-audit), same attribution approach for accessibility and consent.
 
 ## Known limits
