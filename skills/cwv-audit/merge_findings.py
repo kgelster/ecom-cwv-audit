@@ -18,7 +18,19 @@ finds nothing and reports a clean site. Every id below was read out of a real
 Three non-insight diagnostics survived the cut and still carry per-script
 evidence no insight reports: unused-javascript, bootup-time and
 total-byte-weight. They are parsed by id (DIAGNOSTICS) and every row is
-attributed to the app that shipped the script.
+attributed to the app that shipped the script. unsized-images is parsed the
+same way, attributed by DOM fingerprint first, because an app widget's <img>
+is usually served from cdn.shopify.com and its URL alone says "theme".
+
+Image rows carry a truncated nodeSnippet. That one line usually shows the
+Liquid problem directly: src on the original file, leftover data-src, no
+width/height.
+
+Three best-practices audits ride along on the same runs (scan.sh adds them
+with --only-audits): errors-in-console, deprecations and third-party-cookies.
+They never enter the millisecond ranking. They are listed per page, attributed
+by source URL, so a costly app that is also throwing errors is visible as one
+line in the report.
 
 Stdlib only. No pip installs.
 
@@ -32,6 +44,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import statistics
 import sys
 
@@ -56,7 +69,18 @@ SEVERITY_MS = ((500, "P0"), (150, "P1"))   # by estimated savings
 
 # Legacy (non-insight) audits still emitted by Lighthouse 13.5 whose rows are
 # per-script. Parsed by exact id; everything else legacy is ignored.
-DIAGNOSTICS = ("unused-javascript", "bootup-time", "total-byte-weight")
+DIAGNOSTICS = ("unused-javascript", "bootup-time", "total-byte-weight", "unsized-images")
+
+SNIPPET_CHARS = 160    # nodeSnippet length on image rows
+
+# Best-practices audits scan.sh collects alongside performance. Not scored into
+# the ranking; reported per page with each entry attributed to its owner.
+CONSOLE_AUDITS = ("errors-in-console", "deprecations", "third-party-cookies")
+
+# Request failures that a DNS filter, VPN or ad blocker on the measuring host
+# produces. They read as "the app is broken" when the app was never reached.
+LOCAL_BLOCK_ERRORS = ("ERR_CONNECTION_REFUSED", "ERR_NAME_NOT_RESOLVED",
+                      "ERR_BLOCKED_BY_CLIENT", "ERR_ADDRESS_INVALID")
 
 # Lighthouse's own pass line. Used for the do-not-regress list.
 PASS_SCORE = 0.9
@@ -65,6 +89,12 @@ SCORED_MODES = ("binary", "numeric", "metricSavings")
 # Lighthouse warns about a slow host below this benchmarkIndex
 # (core/gather/driver/environment.js, SLOW_CPU_BENCHMARK_INDEX_THRESHOLD).
 SLOW_HOST_BENCHMARK = 1000
+
+# Link preloads (rel=preload and rel=modulepreload) counted from network-requests.
+# Shopify sends at most 10 preload Link headers per response (theme-rules.md,
+# preload budget). Past that, every extra preload competes with the LCP image.
+PRELOAD_BUDGET = 10
+PRELOAD_P1 = 20
 
 
 def rate(label: str, value) -> str:
@@ -90,6 +120,12 @@ def load_apps() -> list:
     return rows
 
 
+def unproxy(url: str) -> str:
+    """cdn.shopify.com/proxy/<hash>/<host>/... is Shopify's CDN in front of an
+    app's own file. The host inside the path is the owner, not the theme."""
+    return re.sub(r"cdn\.shopify\.com/proxy/[0-9a-f]+/", "", str(url))
+
+
 def attribute(urls: list, entity: str, apps: list) -> dict:
     """Attribute a third-party group to a Shopify app.
 
@@ -97,7 +133,7 @@ def attribute(urls: list, entity: str, apps: list) -> dict:
     names come from third-party-web and are sometimes wrong for Shopify
     ecosystem scripts: cdn.ywxi.net (TrustedSite) reports as 'Tencent'.
     """
-    blob = " ".join(urls).lower()
+    blob = " ".join(unproxy(u) for u in urls).lower()
     for row in apps:
         for needle in row.get("match", []):
             if needle.lower() in blob:
@@ -118,6 +154,68 @@ def attribute(urls: list, entity: str, apps: list) -> dict:
         "perf_notes": "",
         "matched_on": None,
     }
+
+
+def attribute_node(node, url, apps) -> dict:
+    """Attribute a DOM row: app fingerprint in the selector or snippet first, URL second.
+
+    Apps render inside theme sections and serve product images from the Shopify
+    CDN, so a Rebuy widget's <img> has a cdn.shopify.com URL. Matching the URL
+    alone would call it theme markup.
+    """
+    node = node if isinstance(node, dict) else {}
+    blob = f"{node.get('selector') or ''} {node.get('snippet') or ''}".lower()
+    for row in apps:
+        for needle in row.get("dom", []):
+            if needle in blob:
+                return {"app": row.get("app") or row.get("entity"),
+                        "owner": row.get("owner", "unknown"),
+                        "surface": row.get("surface", "none"),
+                        "route": row.get("route", ""), "matched_on": f"dom:{needle}"}
+    if url and str(url).startswith("http"):
+        return attribute([str(url)], "", apps)
+    return {"app": "unattributed", "owner": "unknown", "surface": "none",
+            "route": "", "matched_on": None}
+
+
+def snippet_of(node, url=""):
+    """Truncated nodeSnippet, or a note when Lighthouse tied the URL to the wrong node.
+
+    Lighthouse sometimes pins an image URL to an unrelated node (a <script> in
+    <head>, a section wrapper). That happens for CSS backgrounds and images
+    created from JS. Printing that snippet as "the <img>" would mislead.
+    """
+    if not isinstance(node, dict) or not node.get("snippet"):
+        return None
+    snip = " ".join(str(node["snippet"]).split())
+    tag = snip[1:].split(" ", 1)[0].split(">", 1)[0].lower()
+    fname = str(url).split("?")[0].rsplit("/", 1)[-1][:20]
+    if tag not in ("img", "video", "source", "picture", "image", "svg") and not (fname and fname in snip):
+        return f"(node is <{tag}>, not the image: CSS background or JS-created image)"
+    return snip[:SNIPPET_CHARS] + ("..." if len(snip) > SNIPPET_CHARS else "")
+
+
+def ex_images(audit, apps):
+    """image-delivery-insight with selector, owner and snippet per row."""
+    rows = _flatten_rows(audit.get("details") or {})
+    ev, owners = [], set()
+    for row in rows[:MAX_NODES]:
+        node, url = row.get("node"), str(row.get("url") or "")
+        snip = snippet_of(node, url)
+        # A node Lighthouse pinned to the wrong element must not drive attribution.
+        trusted = node if snip and not snip.startswith("(node is") else None
+        attr = attribute_node(trusted, url, apps)
+        owners.add(attr["owner"])
+        bits = [url[:110], f"wastedBytes={round((row.get('wastedBytes') or 0) / 1024)}KB",
+                f"{attr['app']} [{attr['owner']}]"]
+        ev.append(" | ".join(bits))
+        if snip:
+            ev.append(f"  {snip}")
+    extra = len(rows) - MAX_NODES
+    if extra > 0:
+        ev.append(f"... and {extra} more")
+    owner = owners.pop() if len(owners) == 1 else ("mixed" if owners else "theme")
+    return audit.get("title", "issue"), ev, owner
 
 
 # --- insight extractors ------------------------------------------------------
@@ -251,6 +349,16 @@ def diagnostic_finding(audit_id, audit, apps, page_url=""):
     pages = {_page_key(p) for p in pages if p}
     for row in rows[:MAX_NODES]:
         url = str(row.get("url") or "")
+        if audit_id == "unsized-images":
+            node = row.get("node")
+            attr = attribute_node(node, url, apps)
+            owners.add(attr["owner"])
+            sel = (node or {}).get("selector") or "(no selector)"
+            ev.append(f"{str(sel)[:90]} | {url[:110] or '(no url)'} | {attr['app']} [{attr['owner']}]")
+            snip = snippet_of(node, url)
+            if snip:
+                ev.append(f"  {snip}")
+            continue
         if audit_id == "unused-javascript":
             cost = (f"{round((row.get('wastedBytes') or 0) / 1024)}KB unused "
                     f"of {round((row.get('totalBytes') or 0) / 1024)}KB")
@@ -296,7 +404,9 @@ EXTRACTORS = {
 }
 
 
-def extract(audit_id, audit):
+def extract(audit_id, audit, apps=None):
+    if audit_id == "image-delivery-insight":
+        return ex_images(audit, apps or [])
     fn = EXTRACTORS.get(audit_id)
     if fn:
         return fn(audit)
@@ -407,6 +517,9 @@ def summarise_url(url, docs):
         docs, key=lambda d: (d.get("categories", {}).get("performance") or {}).get("score") or 0)
     ref = ranked_docs[len(ranked_docs) // 2]
     apps = load_apps()
+    ref_metrics = ((((ref.get("audits") or {}).get("metrics") or {}).get("details") or {})
+                   .get("items") or [{}])[0]
+    out["observed_lcp_ms"] = ref_metrics.get("observedLargestContentfulPaint")
 
     for audit_id, audit in sorted((ref.get("audits") or {}).items()):
         if audit_id in DIAGNOSTICS:
@@ -431,10 +544,19 @@ def summarise_url(url, docs):
                 out["findings"].append(tp)
             continue
 
+        # Cache-Control on a vendor's host is not theme work. Split by owner so
+        # a P0 made of Amazon, Meta and Afterpay files does not read as a theme fix.
+        if audit_id == "cache-insight":
+            if not (score == 1 and sv == 0):
+                out["findings"].extend(cache_findings(audit, apps))
+            continue
+
         if score == 1 and sv == 0 and audit_id != "lcp-breakdown-insight":
             continue                       # passing and nothing to save
 
-        head, ev = extract(audit_id, audit)
+        res = extract(audit_id, audit, apps)
+        head, ev = res[0], res[1]
+        owner = res[2] if len(res) > 2 else "theme"
         # A finding with no savings and no evidence is noise, not a finding.
         if not ev and sv == 0 and audit_id != "lcp-breakdown-insight":
             continue
@@ -445,12 +567,17 @@ def summarise_url(url, docs):
             "severity": severity(sv, score),
             "estimated_savings_ms": round(sv),
             "score": score,
-            "owner": "theme",
-            "evidence": ev[:MAX_NODES + 3],
+            "owner": owner,
+            "evidence": ev[:2 * MAX_NODES + 3],
         })
 
+    out["console"] = console_findings(docs, url, apps)
+    _link_console_to_cost(out)
     _check_lcp_consistency(out)
     out["findings"].sort(key=lambda f: (-f.get("estimated_savings_ms", 0), f.get("severity", "P3")))
+    pf = preload_finding(ref, apps)        # no ms estimate, so it goes after the ranked ones
+    if pf:
+        out["findings"].append(pf)
     return out
 
 
@@ -482,6 +609,98 @@ def run_validity(url, docs):
     return warnings, redirected
 
 
+def _owner_of(src_url, page_url, apps):
+    """(app, owner) for a console/cookie entry's source URL."""
+    bare = (src_url or "").split("?")[0].split("#")[0].rstrip("/")
+    if not bare:
+        return "no source URL", "unknown"
+    if page_url and bare == page_url.split("?")[0].rstrip("/"):
+        return "inline script in the HTML document [theme or app embed]", "unknown"
+    if not bare.startswith("http"):
+        return "not attributable to a URL", "unknown"
+    a = attribute([bare], "", apps)
+    if a["matched_on"] is None:
+        # One bucket per host. Lumping every unknown vendor into one
+        # "unidentified" line hides which one is erroring.
+        return f"unidentified: {bare.split('/')[2]}", "unknown"
+    return a["app"], a["owner"]
+
+
+def console_findings(docs, page_url, apps):
+    """Console errors, deprecations and third-party cookies, deduplicated over runs.
+
+    Returns None when the scan did not collect these audits (a scan.sh older than
+    this parser), so the report can say "not collected" rather than "none".
+    """
+    if not any(a in (d.get("audits") or {}) for d in docs for a in CONSOLE_AUDITS):
+        return None
+    errors, deprecations, cookies = {}, {}, {}
+    for d in docs:
+        audits = d.get("audits") or {}
+        for row in ((audits.get("errors-in-console") or {}).get("details") or {}).get("items") or []:
+            src = (row.get("sourceLocation") or {}).get("url") or ""
+            msg = str(row.get("description") or "")
+            key = (row.get("source"), msg[:200], src.split("?")[0])
+            if key in errors:
+                errors[key]["runs"] += 1
+                continue
+            is_req = row.get("source") == "network" and "net::ERR_" in msg
+            app, owner = _owner_of(src, page_url, apps)
+            errors[key] = {"kind": "request failed" if is_req else (row.get("source") or "error"),
+                           "message": msg[:200], "url": src[:160], "app": app, "owner": owner,
+                           "maybe_local_block": is_req and any(e in msg for e in LOCAL_BLOCK_ERRORS),
+                           "runs": 1}
+        for row in ((audits.get("deprecations") or {}).get("details") or {}).get("items") or []:
+            src = (row.get("source") or {}).get("url") or ""
+            msg = str(row.get("value") or "")
+            key = (msg[:200], src.split("?")[0])
+            if key in deprecations:
+                continue
+            app, owner = _owner_of(src, page_url, apps)
+            deprecations[key] = {"message": msg[:200], "url": src[:160], "app": app, "owner": owner}
+        for row in ((audits.get("third-party-cookies") or {}).get("details") or {}).get("items") or []:
+            src = row.get("url") or ""
+            key = (row.get("name"), src.split("?")[0])
+            if key in cookies:
+                continue
+            app, owner = _owner_of(src, page_url, apps)
+            cookies[key] = {"name": row.get("name"), "url": src[:160], "app": app, "owner": owner}
+
+    by_app = {}
+    for kind, rows in (("errors", errors), ("deprecations", deprecations), ("cookies", cookies)):
+        for r in rows.values():
+            g = by_app.setdefault(r["app"], {"app": r["app"], "owner": r["owner"],
+                                             "errors": [], "deprecations": [], "cookies": []})
+            g[kind].append(r)
+    groups = sorted(by_app.values(),
+                    key=lambda g: (-sum(e["kind"] != "request failed" for e in g["errors"]),
+                                   -len(g["errors"]), -len(g["deprecations"]), -len(g["cookies"])))
+    return {
+        "runs": len(docs),
+        "error_count": len(errors),
+        "local_block_suspected": sum(e["maybe_local_block"] for e in errors.values()),
+        "deprecation_count": len(deprecations),
+        "cookie_count": len(cookies),
+        "by_app": groups,
+    }
+
+
+def _link_console_to_cost(out):
+    """Put an app's measured cost next to its console errors.
+
+    "This app costs 600ms and is throwing" is the line a merchant acts on.
+    """
+    con = out.get("console")
+    if not con:
+        return
+    cost = {}
+    for f in out["findings"]:
+        for g in f.get("third_parties") or []:
+            cost[g["app"]] = f"{g['main_thread_ms']}ms main thread, {g['transfer_kb']}KB"
+    for g in con["by_app"]:
+        g["cost"] = cost.get(g["app"], "")
+
+
 def audit_states(docs):
     """Scored audits that pass in every run, and that fail in every run.
 
@@ -508,11 +727,20 @@ def audit_states(docs):
 def _check_lcp_consistency(out):
     """Flag when the LCP phase breakdown does not add up to the measured LCP.
 
-    lcp-breakdown-insight attributes the phases of one LCP candidate. When the
-    page's real LCP lands much later (late-loading hero, a shift that promotes a
-    new element), the phases sum to a fraction of the metric. Reporting 'LCP
-    dominated by element render delay (296ms)' while LCP is 10968ms would send
-    someone to optimize the wrong 5% of the problem.
+    Two causes, and they need different next steps:
+
+    1. Simulated vs observed. Under the default throttlingMethod=simulate the
+       LCP metric is a Lantern estimate, but lcp-breakdown-insight is computed
+       from the observed, unthrottled trace. Its phases then sum to the
+       observed LCP (metrics.observedLargestContentfulPaint), not the metric.
+       The element is right; the proportions under throttling are not.
+       Verified 2026-12-04 on a live store: 6 of 6 runs had phases equal to the
+       observed LCP to the millisecond, at 7-20% of the simulated LCP.
+    2. A different candidate. The phases match neither number: the breakdown
+       describes an earlier candidate than the one that won.
+
+    Either way, reporting 'LCP dominated by element render delay (296ms)' while
+    LCP is 10968ms would send someone to optimize the wrong 5% of the problem.
     """
     lcp = (out.get("metrics") or {}).get("LCP", {}).get("median")
     if not isinstance(lcp, (int, float)):
@@ -530,12 +758,109 @@ def _check_lcp_consistency(out):
         if total and total < lcp * 0.6:
             f["headline"] = (f"{f['headline']} - but these phases sum to {round(total)}ms "
                              f"against a measured LCP of {round(lcp)}ms")
-            f["evidence"].append(
-                f"INCONSISTENT: phases account for only {round(100 * total / lcp)}% of LCP. "
-                "The breakdown is describing an earlier LCP candidate than the one that won. "
-                "Do not optimize these phases; trace the real LCP element with "
-                "chrome-devtools-mcp (performance_start_trace, then LCPBreakdown).")
+            observed = out.get("observed_lcp_ms")
+            probe = ("Run lcp_probe.py on this URL: it names the winning element under 4x CPU / "
+                     "slow 4G and splits its LCP into phases that add up. chrome-devtools-mcp "
+                     "(performance_start_trace, then LCPBreakdown) gives a full trace if installed.")
+            if isinstance(observed, (int, float)) and observed and abs(total - observed) <= 0.05 * observed:
+                f["evidence"].append(
+                    f"INCONSISTENT: phases account for only {round(100 * total / lcp)}% of LCP. "
+                    f"They sum to the unthrottled observed LCP ({round(observed)}ms); the "
+                    f"{round(lcp)}ms metric is simulated. The element is probably right, but "
+                    "these proportions are not the ones a throttled visitor gets. " + probe)
+            else:
+                f["evidence"].append(
+                    f"INCONSISTENT: phases account for only {round(100 * total / lcp)}% of LCP "
+                    "and match neither the simulated nor the observed LCP. The breakdown is "
+                    "describing an earlier LCP candidate than the one that won. Do not "
+                    "optimize these phases. " + probe)
             f["severity"] = "P1"
+
+
+def _ttl(ms) -> str:
+    if not isinstance(ms, (int, float)) or ms <= 0:
+        return "none"
+    for unit, size in (("d", 86400000), ("h", 3600000), ("m", 60000), ("s", 1000)):
+        if ms >= size:
+            return f"{round(ms / size)}{unit}"
+    return f"{round(ms)}ms"
+
+
+def cache_findings(audit, apps):
+    """Split cache-insight into a theme finding and a vendor-owned one.
+
+    Only theme assets (Shopify CDN theme files) take a Cache-Control the
+    merchant can influence. Every other row's lifetime is set by the vendor or
+    by Shopify, so those rows are routed to the owner and kept out of the
+    ranking. Lighthouse gives one savings figure for the whole insight; the
+    theme share of it is prorated by wasted bytes.
+    """
+    rows = (audit.get("details") or {}).get("items") or []
+    sv, score = savings_ms(audit), audit.get("score")
+    theme, other = [], {}
+    for row in rows:
+        url = str(row.get("url") or "")
+        attr = attribute([url], "", apps)
+        if attr["owner"] == "theme":
+            theme.append(row)
+            continue
+        bare = unproxy(url)
+        name = (attr["app"] if attr["matched_on"]
+                else f"unidentified: {bare.split('/')[2] if '//' in bare else bare[:60]}")
+        g = other.setdefault(name, {"app": name, "owner": attr["owner"],
+                                    "route": attr["route"] if attr["matched_on"] else "",
+                                    "files": 0, "wasted": 0, "ttls": set()})
+        g["files"] += 1
+        g["wasted"] += row.get("wastedBytes") or 0
+        g["ttls"].add(_ttl(row.get("cacheLifetimeMs")))
+
+    total = sum(r.get("wastedBytes") or 0 for r in rows)
+    theme_bytes = sum(r.get("wastedBytes") or 0 for r in theme)
+    share = theme_bytes / total if total else (len(theme) / len(rows) if rows else 0)
+    out = []
+    if theme:
+        theme_sv = sv * share
+        ev = [f"{str(r.get('url'))[:110]} | wastedBytes={round((r.get('wastedBytes') or 0) / 1024)}KB "
+              f"| ttl {_ttl(r.get('cacheLifetimeMs'))}" for r in theme[:MAX_NODES]]
+        if len(theme) > MAX_NODES:
+            ev.append(f"... and {len(theme) - MAX_NODES} more")
+        if sv:
+            ev.append(f"Savings are {round(100 * share)}% of Lighthouse's {round(sv)}ms for the "
+                      "whole insight, prorated by wasted bytes.")
+        out.append({
+            "id": "cache-insight",
+            "title": "Use efficient cache lifetimes (theme assets)",
+            "headline": f"{len(theme)} theme asset(s) with a short cache lifetime",
+            "severity": severity(theme_sv, score),
+            "estimated_savings_ms": round(theme_sv),
+            "score": score,
+            "owner": "theme",
+            "evidence": ev,
+        })
+    if other:
+        groups = sorted(other.values(), key=lambda g: -g["wasted"])
+        ev = []
+        for g in groups[:MAX_THIRD_PARTIES]:
+            route = f" | {g['route'][:90]}" if g["route"] else ""
+            ev.append(f"{g['app']} [{g['owner']}]: {g['files']} file(s), "
+                      f"{round(g['wasted'] / 1024)}KB, ttl {', '.join(sorted(g['ttls']))}{route}")
+        if len(groups) > MAX_THIRD_PARTIES:
+            ev.append(f"... and {len(groups) - MAX_THIRD_PARTIES} more")
+        vendor_ms = round(sv * (1 - share))
+        out.append({
+            "id": "cache-insight",
+            "title": "Cache lifetimes set by third parties (not theme-fixable)",
+            "headline": (f"{len(groups)} owner(s) set their own Cache-Control. Route to each "
+                         f"vendor; not ranked" + (f" (~{vendor_ms}ms of Lighthouse's estimate)"
+                                                  if vendor_ms else "")),
+            "severity": "P3",
+            "estimated_savings_ms": 0,
+            "vendor_savings_ms": vendor_ms,
+            "score": score,
+            "owner": "mixed" if len({g["owner"] for g in groups}) > 1 else groups[0]["owner"],
+            "evidence": ev,
+        })
+    return out
 
 
 def third_party_finding(audit, apps):
@@ -569,6 +894,49 @@ def third_party_finding(audit, apps):
         "third_parties": groups,
         "evidence": [f"{g['app']} [{g['owner']}]: {g['main_thread_ms']}ms, {g['transfer_kb']}KB"
                      for g in groups],
+    }
+
+
+def preload_finding(doc, apps):
+    """Count link preloads in network-requests; flag a count over the budget.
+
+    No insight reports this. Archetype themes (Expanse 5.x seen live) ship a
+    preload-js snippet that modulepreloads every import-map module on every
+    page: 86 requests on one store, all queued ahead of the LCP image.
+    isLinkPreload covers rel=modulepreload as well as rel=preload (verified
+    against the DOM on a live store: 44 of 44 modulepreload hrefs flagged).
+    """
+    rows = ((((doc.get("audits") or {}).get("network-requests") or {}).get("details") or {})
+            .get("items") or [])
+    pre = [r for r in rows if r.get("isLinkPreload")]
+    if len(pre) <= PRELOAD_BUDGET:
+        return None
+    by_type, by_owner = {}, {}
+    for r in pre:
+        t = r.get("resourceType") or "Other"
+        by_type[t] = by_type.get(t, 0) + 1
+        a = attribute([str(r.get("url") or "")], "", apps)
+        k = f"{a['app']} [{a['owner']}]"
+        by_owner[k] = by_owner.get(k, 0) + 1
+    kb = round(sum(r.get("transferSize") or 0 for r in pre) / 1024)
+    ev = [", ".join(f"{n} {t}" for t, n in sorted(by_type.items(), key=lambda kv: -kv[1])),
+          "by owner: " + ", ".join(f"{k}: {n}" for k, n in
+                                   sorted(by_owner.items(), key=lambda kv: -kv[1])[:6]),
+          f"{kb}KB transferred by preloaded requests"]
+    ev += [f"{str(r.get('url'))[:110]} | {r.get('resourceType')} | {r.get('priority')}"
+           for r in pre[:3]]
+    if by_type.get("Script", 0) > PRELOAD_BUDGET:
+        ev.append("Mostly scripts: look for a snippet that modulepreloads the whole import map "
+                  "(Archetype's preload-js). Preload only what the first render needs.")
+    return {
+        "id": "link-preload-count",
+        "title": "Too many link preloads",
+        "headline": f"{len(pre)} preloaded requests (budget {PRELOAD_BUDGET}); they compete with the LCP image",
+        "severity": "P1" if len(pre) >= PRELOAD_P1 else "P2",
+        "estimated_savings_ms": 0,
+        "score": None,
+        "owner": "theme" if all(k.endswith("[theme]") for k in by_owner) else "mixed",
+        "evidence": ev,
     }
 
 
@@ -649,6 +1017,8 @@ def render(result, compare=None) -> str:
                              f"| {g['transfer_kb']}KB | {route} |")
             L.append("")
 
+        L += render_console(page.get("console"))
+
         passing = (page.get("audit_states") or {}).get("passing") or []
         if passing:
             L += [f"### Passing in every run ({len(passing)}), do not regress", "",
@@ -657,6 +1027,44 @@ def render(result, compare=None) -> str:
     if compare:
         L += ["", "## Before / after", ""] + compare
     return "\n".join(L)
+
+
+def render_console(con):
+    if con is None:
+        return ["### Console errors, deprecations, third-party cookies", "",
+                "Not collected: this scan predates scan.sh's best-practices audits. "
+                "Undetermined, not clean.", ""]
+    L = [f"### Console errors ({con['error_count']}), deprecations ({con['deprecation_count']}), "
+         f"third-party cookies ({con['cookie_count']})", ""]
+    if not con["by_app"]:
+        return L + [f"None in {con['runs']} run(s).", ""]
+    if con["local_block_suspected"]:
+        L += [f"> {con['local_block_suspected']} request(s) failed with a connection refused or "
+              "unresolved name. That is usually a DNS filter, VPN or blocker on the measuring "
+              "host, not a broken app. Those vendors were never reached, so their cost is "
+              "also missing from the numbers above. Re-scan from an unfiltered network before "
+              "calling either.", ""]
+    for g in con["by_app"]:
+        js = [e for e in g["errors"] if e["kind"] != "request failed"]
+        req = [e for e in g["errors"] if e["kind"] == "request failed"]
+        bits = []
+        if js:
+            bits.append(f"{len(js)} JS error(s)")
+        if req:
+            bits.append(f"{len(req)} failed request(s)")
+        if g["deprecations"]:
+            bits.append(f"{len(g['deprecations'])} deprecation(s)")
+        if g["cookies"]:
+            bits.append(f"{len(g['cookies'])} cookie(s): "
+                        + ", ".join(sorted({c['name'] for c in g['cookies']}))[:80])
+        cost = f" | costs {g['cost']}" if g.get("cost") else ""
+        L.append(f"- **{g['app']}** [{g['owner']}]: {'; '.join(bits)}{cost}")
+        for e in (js + req)[:3]:
+            seen = f" ({e['runs']}/{con['runs']} runs)" if con["runs"] > 1 else ""
+            L.append(f"  - {e['kind']}: {e['message'][:120]}{seen} <- {e['url'][:90]}")
+        for e in g["deprecations"][:2]:
+            L.append(f"  - deprecated: {e['message'][:140]}")
+    return L + [""]
 
 
 def compare_dirs(candidate, baseline_dir):

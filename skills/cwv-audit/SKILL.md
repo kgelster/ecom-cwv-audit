@@ -21,6 +21,10 @@ python3 $SKILL/field.py --origin https://store.com --out $OUT
 python3 $SKILL/field.py --origin https://store.com --url https://store.com/products/x --out $OUT
 ```
 
+`field.py` defaults to `--form-factor PHONE`. When stage 1 runs
+`FORM_FACTOR=desktop`, query field data with `--form-factor DESKTOP` too, so the
+desktop lab report sits beside desktop field data, not phone data.
+
 Needs `CRUX_API_KEY` (free Google Cloud key, 150 queries/min, no billing). The
 script prints exact provisioning steps if it is missing. There is no keyless
 workaround: the PageSpeed Insights endpoint returns 429 almost immediately.
@@ -51,6 +55,7 @@ RUM, which is segmented by page type and beats CrUX for a store. It is gated: se
 bash $SKILL/scan.sh $OUT/baseline https://store.com/ https://store.com/collections/all https://store.com/products/x
 RUNS=5 bash $SKILL/scan.sh $OUT/baseline <urls>      # tighter noise band
 FORM_FACTOR=desktop bash $SKILL/scan.sh $OUT/d <urls>
+python3 $SKILL/field.py --origin https://store.com --form-factor DESKTOP --out $OUT/d   # match the lab form factor
 ```
 
 Default URL set for a Shopify store is the three templates Shopify's own speed
@@ -76,8 +81,22 @@ summary is roughly 8-20KB, growing with the number of pages.
 Findings are ranked by estimated milliseconds saved, and every third-party group
 is attributed to a Shopify app with a fix route, via `shopify-apps.json`.
 
+A page with more than 10 link preloads (`rel=preload` and `rel=modulepreload`,
+counted from `network-requests`) gets a `link-preload-count` finding, owner-split.
+No insight reports it, and every preload past Shopify's budget competes with the
+LCP image. See the preload budget in `references/theme-rules.md`.
+
 Each page also lists the scored audits that passed in **every** run under
 "Passing in every run, do not regress". A fix must not break any of them.
+
+Each page also lists console errors, deprecations and third-party cookies, from
+the same runs (`scan.sh` adds those three best-practices audits). Every entry is
+grouped under the app that owns its source URL, next to that app's measured
+cost. "This app costs 600ms and throws on every page" is the strongest removal
+argument a report can make. These never enter the millisecond ranking. A request
+that failed with connection refused or an unresolved name usually means a DNS
+filter or blocker on the measuring host: re-scan from an unfiltered network
+before calling the app broken, because its cost is missing from the scan too.
 
 The harness line prints the host `benchmarkIndex` (also recorded in
 `scan-meta.json`). Below 1000 the summary prints SLOW HOST: the machine is slow
@@ -98,6 +117,24 @@ cap), the same way Google computes it, not as a naive sum.
 
 Run it whenever field CLS is worse than lab CLS. Read trap 12 first: if the site
 runs ads, the gap is probably ads and no local tool will reproduce it.
+
+## Stage 2c - media that downloads but is never shown
+
+```bash
+python3 $SKILL/hidden_media_probe.py https://store.com/products/x --out $OUT
+python3 $SKILL/hidden_media_probe.py https://store.com/ --out $OUT --mobile-only
+```
+
+Loads the page at a mobile and a desktop viewport, scrolls so lazy media gets
+its chance, and lists every `img` and `video` that transferred bytes while the
+element or an ancestor is `display:none`, `visibility:hidden` or zero-sized.
+Each row carries the selector, the class that hid it, the URL, the bytes and
+the owner. A file that a visible element also uses is not counted.
+
+No Lighthouse insight reports this. `image-delivery-insight` at most calls the
+file oversized. Run it on every template in the scan. It catches the classic
+Shopify `small--hide` / `medium-up--hide` paired-image pattern, desktop-only
+galleries that still load on mobile, and hidden `<video autoplay>` copies.
 
 ## Stage 3 - prove the fix
 
@@ -135,6 +172,22 @@ Note this inverts the usual browser default. Everyday browser work uses
 claude-in-chrome against the operator's real session; performance measurement
 needs an isolated browser.
 
+## Drilling in without chrome-devtools-mcp: lcp_probe.py
+
+```bash
+python3 $SKILL/lcp_probe.py https://store.com/products/x --out $OUT
+python3 $SKILL/lcp_probe.py https://store.com/ --out $OUT --desktop
+```
+
+Run it on every page `merge_findings.py` marks INCONSISTENT. It loads the page
+three times under 4x CPU and slow 4G (mobile) with a `largest-contentful-paint`
+observer, then reports the winning element: selector, URL, size, `loading`,
+`fetchpriority`, any hidden ancestor, and whether the URL is in the server
+HTML. It splits that LCP into TTFB, resource load delay, resource load duration
+and element render delay, and these four add up. It says so when the winning
+element changes between runs. Use it to name the element and the slow phase.
+Do not quote its LCP as the Lighthouse number: the throttling method differs.
+
 ## Traps
 
 1. **Lighthouse does not measure INP.** In navigation mode
@@ -148,16 +201,21 @@ needs an isolated browser.
    `uses-responsive-images` and friends are gone. Parse the `*-insight` ids,
    plus the three per-script diagnostics that survived: `unused-javascript`,
    `bootup-time` and `total-byte-weight` (verified present in 13.5.0). Those three
-   name the bundle, which the insights do not. A parser written from memory
-   returns nothing and looks like a clean site.
+   name the bundle, which the insights do not. `unsized-images` also survived and
+   is parsed per element. A parser written from memory returns nothing and looks
+   like a clean site.
 3. **A single run proves nothing.** Never report an improvement smaller than the
    spread the harness measured. `summary.md` prints the noise band; honor it.
 4. **`third-parties-insight` scores 1 with no `metricSavings`** even when it has
    found seconds of main-thread work. Never filter it on score.
-5. **The LCP phase breakdown can describe a different element than the one that
-   won.** On a live store the phases summed to 588ms against a measured LCP of
-   10968ms. `merge_findings.py` flags this as INCONSISTENT; when it does, trace
-   the real element with chrome-devtools-mcp instead of optimizing those phases.
+5. **The LCP phase breakdown often does not describe the LCP you measured.**
+   On a live store the phases summed to 588ms against a measured LCP of
+   10968ms. `merge_findings.py` flags this as INCONSISTENT and names the cause.
+   Usually the insight comes from the unthrottled trace while the LCP metric is
+   simulated: the phases then sum to the observed LCP (6 of 6 runs on a live
+   store, 2026-12-04). Otherwise the breakdown describes an earlier candidate.
+   In both cases do not optimize those phases. Run `lcp_probe.py` (see Drilling in),
+   or trace with chrome-devtools-mcp if it is installed.
 6. **Lighthouse's third-party entity names are unreliable for Shopify apps.**
    `cdn.ywxi.net` (TrustedSite) reports as "Tencent". Attribution matches on
    request hostname for this reason. Unknown hostnames are reported as

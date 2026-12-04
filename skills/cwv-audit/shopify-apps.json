@@ -2,7 +2,8 @@
  "_comment": "Third-party network entity -> Shopify app -> fix route. Used by merge_findings.py to attribute Lighthouse third-parties-insight rows. Matching is substring-on-hostname, most specific match wins. Seeded from ecom-a11y-audit/skills/a11y-audit/references/shopify-attribution.md, remapped from CSS selectors to script hostnames because third-parties-insight keys on network entities, not DOM.",
  "_owner_values": "theme | app | shopify | analytics | payment | unknown",
  "_surface_values": "settings (app has a config/custom-CSS field that can reach it) | vendor (only the vendor can change it) | theme (merchant controls the embed) | none",
- "version": "2026-09-24",
+ "_dom_values": "Optional. Lowercase substrings of a Lighthouse node's selector or snippet (class prefixes, ids). Used for DOM rows such as unsized-images, where an app widget's <img> is served from cdn.shopify.com and the URL alone says theme. A DOM match wins over the URL match. Seeded from ecom-a11y-audit's shopify-attribution.md fingerprints.",
+ "version": "2026-12-04",
  "first_party": [
   {
    "match": [
@@ -23,6 +24,7 @@
     "shopify.com/api",
     "shop.app",
     "/cdn/shopifycloud/",
+    "cdn.shopify.com/shopifycloud/",
     "/cdn/wpm/"
    ],
    "entity": "Shopify Platform",
@@ -30,12 +32,27 @@
    "surface": "none",
    "route": "Shopify-owned telemetry and platform scripts. Not removable. Report as fixed overhead, never as an action item.",
    "perf_notes": "Web Pixels and Shop Pay. Counts against TBT but is not merchant-actionable."
+  },
+  {
+   "match": [
+    "/cdn/shop/products/",
+    "/cdn/shop/collections/",
+    "/cdn/shop/videos/"
+   ],
+   "entity": "Shopify CDN (store media)",
+   "owner": "theme",
+   "surface": "theme",
+   "route": "Merchant-uploaded product, collection and video media served from the store's own domain. File weight is content; how much of it loads (image_url widths, srcset, loading, autoplay, preload) is a theme decision.",
+   "perf_notes": "Product video served as HLS/MP4 segments under /cdn/shop/videos/. A looping autoplay video, or two video elements for the same media, can re-download segments for the whole trace."
   }
  ],
  "apps": [
   {
    "match": [
     "rebuyengine.com"
+   ],
+   "dom": [
+    "rebuy"
    ],
    "entity": "Rebuy",
    "app": "Rebuy Personalization Engine",
@@ -50,6 +67,10 @@
     "okendo.io",
     "okendo.reviews"
    ],
+   "dom": [
+    "okendo",
+    "oke-"
+   ],
    "entity": "Okendo",
    "app": "Okendo Reviews",
    "category": "reviews",
@@ -62,6 +83,10 @@
    "match": [
     "klaviyo.com",
     "klaviyo-media.com"
+   ],
+   "dom": [
+    "klaviyo",
+    "kl-private"
    ],
    "entity": "Klaviyo",
    "app": "Klaviyo",
@@ -76,6 +101,9 @@
     "judge.me",
     "judgeme"
    ],
+   "dom": [
+    "jdgm"
+   ],
    "entity": "Judge.me",
    "app": "Judge.me Reviews",
    "category": "reviews",
@@ -87,6 +115,9 @@
   {
    "match": [
     "loox.io"
+   ],
+   "dom": [
+    "loox"
    ],
    "entity": "Loox",
    "app": "Loox Reviews",
@@ -100,6 +131,9 @@
    "match": [
     "yotpo.com"
    ],
+   "dom": [
+    "yotpo"
+   ],
    "entity": "Yotpo",
    "app": "Yotpo Reviews / Loyalty",
    "category": "reviews / loyalty",
@@ -111,6 +145,9 @@
   {
    "match": [
     "stamped.io"
+   ],
+   "dom": [
+    "stamped-"
    ],
    "entity": "Stamped",
    "app": "Stamped Reviews",
@@ -125,6 +162,9 @@
     "privy.com",
     "privy.io"
    ],
+   "dom": [
+    "privy"
+   ],
    "entity": "Privy",
    "app": "Privy Popups",
    "category": "popups",
@@ -138,6 +178,9 @@
     "attentivemobile.com",
     "attn.tv"
    ],
+   "dom": [
+    "attentive"
+   ],
    "entity": "Attentive",
    "app": "Attentive SMS",
    "category": "SMS capture",
@@ -149,6 +192,9 @@
   {
    "match": [
     "postscript.io"
+   ],
+   "dom": [
+    "postscript"
    ],
    "entity": "Postscript",
    "app": "Postscript SMS",
@@ -163,6 +209,9 @@
     "rechargecdn.com",
     "rechargeapps.com"
    ],
+   "dom": [
+    "recharge"
+   ],
    "entity": "Recharge",
    "app": "Recharge Subscriptions",
    "category": "subscriptions",
@@ -175,6 +224,9 @@
    "match": [
     "gorgias.chat",
     "gorgias.com"
+   ],
+   "dom": [
+    "gorgias"
    ],
    "entity": "Gorgias",
    "app": "Gorgias Chat",
@@ -189,6 +241,9 @@
     "tidio.co",
     "tidiochat.com"
    ],
+   "dom": [
+    "tidio"
+   ],
    "entity": "Tidio",
    "app": "Tidio Chat",
    "category": "support chat",
@@ -201,6 +256,9 @@
     "swymrelay.com",
     "swymstore"
    ],
+   "dom": [
+    "swym"
+   ],
    "entity": "Swym",
    "app": "Swym Wishlist",
    "category": "wishlist",
@@ -211,6 +269,9 @@
   {
    "match": [
     "smile.io"
+   ],
+   "dom": [
+    "smile-ui"
    ],
    "entity": "Smile.io",
    "app": "Smile.io Loyalty",
@@ -223,6 +284,9 @@
   {
    "match": [
     "nosto.com"
+   ],
+   "dom": [
+    "nosto"
    ],
    "entity": "Nosto",
    "app": "Nosto",
@@ -238,6 +302,9 @@
     "algolianet.com",
     "algolia.com"
    ],
+   "dom": [
+    "algolia"
+   ],
    "entity": "Algolia",
    "app": "Algolia Search",
    "category": "search",
@@ -251,6 +318,10 @@
     "boost-cdn",
     "boostsd"
    ],
+   "dom": [
+    "boost-pfs",
+    "boost-sd"
+   ],
    "entity": "Boost",
    "app": "Boost AI Search & Discovery",
    "category": "search / filters",
@@ -263,6 +334,9 @@
     "searchanise.com",
     "searchserverapi.com"
    ],
+   "dom": [
+    "snize"
+   ],
    "entity": "Searchanise",
    "app": "Searchanise (Snize)",
    "category": "search",
@@ -273,6 +347,9 @@
   {
    "match": [
     "convermax.com"
+   ],
+   "dom": [
+    "convermax"
    ],
    "entity": "Convermax",
    "app": "Convermax YMM Fitment",
@@ -286,6 +363,9 @@
     "getshogun.com",
     "shogun.com"
    ],
+   "dom": [
+    "shogun"
+   ],
    "entity": "Shogun",
    "app": "Shogun Page Builder",
    "category": "page builder",
@@ -298,6 +378,9 @@
    "match": [
     "pagefly.io"
    ],
+   "dom": [
+    "pagefly"
+   ],
    "entity": "PageFly",
    "app": "PageFly Page Builder",
    "category": "page builder",
@@ -309,6 +392,9 @@
    "match": [
     "gempages.net",
     "gempages.com"
+   ],
+   "dom": [
+    "gempages"
    ],
    "entity": "GemPages",
    "app": "GemPages",
@@ -560,6 +646,68 @@
    "owner": "unknown",
    "surface": "none",
    "route": "Unidentified. Injected via Shopify script tag on one store (loader.js?g_cvt_id=...&shop=...). Identify the owning app in the store admin before recommending anything.",
+   "perf_notes": ""
+  },
+  {
+   "match": [
+    "buywithprime.amazon.com",
+    "elements.amazon"
+   ],
+   "entity": "Buy with Prime",
+   "app": "Buy with Prime",
+   "category": "checkout / fulfilment",
+   "owner": "app",
+   "surface": "theme",
+   "route": "Often pasted as a Custom Liquid block in each product template (search templates/product*.json for code.buywithprime.amazon.com) rather than installed as an app embed. The synchronous default.variant.selector script and fetchpriority='high' on bwp.v1.js are editable there. The ratings bundle itself is Amazon's.",
+   "perf_notes": "bwp.v1.js pulls Amazon's amazon-product-rating elements bundle, about 1.8MB with ~60% unused, on every PDP that carries the widget. Short cache lifetimes (60s) on all Buy with Prime assets."
+  },
+  {
+   "match": [
+    "bazaarvoice.com"
+   ],
+   "entity": "Bazaarvoice",
+   "app": "Bazaarvoice Reviews",
+   "category": "reviews",
+   "owner": "app",
+   "surface": "settings",
+   "route": "Bazaarvoice admin. bv.js loads site-wide even when the theme's Bazaarvoice blocks are disabled. If reviews moved to another app, uninstalling removes it.",
+   "perf_notes": "Throws 'Bazaarvoice is not configured for the domain' when the deployment does not list the storefront's domain."
+  },
+  {
+   "match": [
+    "returngo.ai"
+   ],
+   "entity": "ReturnGO",
+   "app": "ReturnGO",
+   "category": "returns",
+   "owner": "app",
+   "surface": "settings",
+   "route": "ReturnGO admin. The storefront script loads site-wide; ask ReturnGO whether it can be limited to the returns portal page.",
+   "perf_notes": ""
+  },
+  {
+   "match": [
+    "orderprotection.com"
+   ],
+   "entity": "Order Protection",
+   "app": "Order Protection",
+   "category": "shipping protection",
+   "owner": "app",
+   "surface": "theme",
+   "route": "Often hard-coded in layout/theme.liquid as a synchronous script plus an inline OrderProtection.createOrderProtectionWidget() init. The widget anchors to a selector in the cart; if that selector is missing from the theme, the script loads for nothing. Gate it to the cart template, or confirm it is still in use.",
+   "perf_notes": "Version-pinned path (/widget/shopify/<version>/orderprotection.js), one-hour cache lifetime."
+  },
+  {
+   "match": [
+    "aggle.net",
+    "opensend.com"
+   ],
+   "entity": "Opensend",
+   "app": "Opensend",
+   "category": "identity / email capture",
+   "owner": "app",
+   "surface": "settings",
+   "route": "Opensend app embed (theme editor > App embeds). The OIR SDK loads from cdn.aggle.net site-wide.",
    "perf_notes": ""
   }
  ],

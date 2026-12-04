@@ -401,6 +401,13 @@ per response**, and its own automatic render-blocking preloads fill those slots
 first. Add more than one or two of your own and the image preload you actually
 wanted gets dropped.
 
+`merge_findings.py` checks this automatically: more than 10 link preloads on a
+page is a `link-preload-count` finding (P1 at 20 or more). Most large counts are
+`modulepreload` tags, not `Link` headers, but they still queue ahead of the LCP
+image. Archetype themes (Expanse 5.x, and likely Impulse) ship a `preload-js`
+snippet that modulepreloads every import-map module on every page: 86 requests on
+one store. Preload only the modules the first render needs.
+
 **Do not preconnect to `cdn.shopify.com`**: the platform already sends it. Theme
 Check flags this as `CdnPreconnect`. Theme assets also now load from a `/cdn`
 path on the store's own domain, so that connection may never be used.
