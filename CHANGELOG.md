@@ -2,6 +2,29 @@
 
 All notable changes to this skill. Versions follow [Semantic Versioning](https://semver.org/): see the Versioning section of the README for what counts as major, minor, and patch here.
 
+## [1.3.0] - 2026-12-04
+
+All of this release was proposed by [@mattmagi](https://github.com/mattmagi): PRs #1-#4 are his, and #11-#16 implement his issues #5-#10.
+
+### Added
+- `hidden_media_probe.py`: lists every image or video that downloads while hidden (`display:none`, `visibility:hidden`, zero size) at mobile and desktop viewports, with the class that hid it and the owner (#5).
+- `lcp_probe.py`: names the element that wins LCP under 4x CPU and slow 4G, with `loading`, `fetchpriority`, hidden ancestors, and four LCP phases that add up. The fallback when chrome-devtools-mcp is not installed (#9).
+- `scan.sh` collects `errors-in-console`, `deprecations` and `third-party-cookies` on the same runs. `summary.md` groups them under the owning app beside its measured cost, and flags request failures that look like a local DNS filter (#6).
+- Image rows carry a truncated `nodeSnippet`. `unsized-images` is parsed per element and attributed by app DOM fingerprint first: new optional `dom` field in `shopify-apps.json` (#7).
+- `link-preload-count` finding: more than 10 `rel=preload` / `rel=modulepreload` requests on a page (#10).
+- Lighthouse `runWarnings` and requested-to-final URL redirects per page, including redirects that hit only some runs (#1).
+- Page weight by type, main-thread breakdown, repeated same-URL fetches and video bytes per page (#2).
+- `shopify-apps.json`: Buy with Prime, Bazaarvoice, ReturnGO, Order Protection, Opensend, and store media paths on the custom domain (#3).
+- `scan.sh` reads the warm-up HTTP status and backs off once on 429/503 (`WARMUP_BACKOFF`) (#4).
+- SKILL.md: query `field.py --form-factor DESKTOP` when the lab scan is desktop (#10).
+
+### Changed
+- `cache-insight` is split by owner. Theme assets stay a theme finding with prorated savings; vendor rows are a P3 finding outside the ranking (#8).
+- INCONSISTENT LCP now names the usual cause: the breakdown comes from the unthrottled trace while the LCP metric is simulated (phases equal the observed LCP in 6 of 6 live runs). Trap 5 rewritten (#9).
+
+### Fixed
+- `cdn.shopify.com/proxy/<hash>/<host>/` files are attributed to the inner host, and `cdn.shopify.com/shopifycloud/` to Shopify Platform. Both were reported as theme (#8).
+
 ## [1.2.0] - 2026-10-06
 
 ### Changed
@@ -32,6 +55,7 @@ All notable changes to this skill. Versions follow [Semantic Versioning](https:/
 
 Initial release: CrUX field triage, multi-run Lighthouse 13 in an isolated browser, third-party cost attributed to the owning Shopify app, scrolling CLS probe, and re-measurement on an unpublished theme.
 
+[1.3.0]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/kgelster/ecom-cwv-audit/releases/tag/v1.0.0
