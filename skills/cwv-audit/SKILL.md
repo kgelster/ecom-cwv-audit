@@ -135,6 +135,22 @@ Note this inverts the usual browser default. Everyday browser work uses
 claude-in-chrome against the operator's real session; performance measurement
 needs an isolated browser.
 
+## Drilling in without chrome-devtools-mcp: lcp_probe.py
+
+```bash
+python3 $SKILL/lcp_probe.py https://store.com/products/x --out $OUT
+python3 $SKILL/lcp_probe.py https://store.com/ --out $OUT --desktop
+```
+
+Run it on every page `merge_findings.py` marks INCONSISTENT. It loads the page
+three times under 4x CPU and slow 4G (mobile) with a `largest-contentful-paint`
+observer, then reports the winning element: selector, URL, size, `loading`,
+`fetchpriority`, any hidden ancestor, and whether the URL is in the server
+HTML. It splits that LCP into TTFB, resource load delay, resource load duration
+and element render delay, and these four add up. It says so when the winning
+element changes between runs. Use it to name the element and the slow phase.
+Do not quote its LCP as the Lighthouse number: the throttling method differs.
+
 ## Traps
 
 1. **Lighthouse does not measure INP.** In navigation mode
@@ -154,10 +170,14 @@ needs an isolated browser.
    spread the harness measured. `summary.md` prints the noise band; honor it.
 4. **`third-parties-insight` scores 1 with no `metricSavings`** even when it has
    found seconds of main-thread work. Never filter it on score.
-5. **The LCP phase breakdown can describe a different element than the one that
-   won.** On a live store the phases summed to 588ms against a measured LCP of
-   10968ms. `merge_findings.py` flags this as INCONSISTENT; when it does, trace
-   the real element with chrome-devtools-mcp instead of optimizing those phases.
+5. **The LCP phase breakdown often does not describe the LCP you measured.**
+   On a live store the phases summed to 588ms against a measured LCP of
+   10968ms. `merge_findings.py` flags this as INCONSISTENT and names the cause.
+   Usually the insight comes from the unthrottled trace while the LCP metric is
+   simulated: the phases then sum to the observed LCP (6 of 6 runs on a live
+   store, 2026-12-04). Otherwise the breakdown describes an earlier candidate.
+   In both cases do not optimize those phases. Run `lcp_probe.py` (see Drilling in),
+   or trace with chrome-devtools-mcp if it is installed.
 6. **Lighthouse's third-party entity names are unreliable for Shopify apps.**
    `cdn.ywxi.net` (TrustedSite) reports as "Tencent". Attribution matches on
    request hostname for this reason. Unknown hostnames are reported as
