@@ -99,6 +99,24 @@ cap), the same way Google computes it, not as a naive sum.
 Run it whenever field CLS is worse than lab CLS. Read trap 12 first: if the site
 runs ads, the gap is probably ads and no local tool will reproduce it.
 
+## Stage 2c - media that downloads but is never shown
+
+```bash
+python3 $SKILL/hidden_media_probe.py https://store.com/products/x --out $OUT
+python3 $SKILL/hidden_media_probe.py https://store.com/ --out $OUT --mobile-only
+```
+
+Loads the page at a mobile and a desktop viewport, scrolls so lazy media gets
+its chance, and lists every `img` and `video` that transferred bytes while the
+element or an ancestor is `display:none`, `visibility:hidden` or zero-sized.
+Each row carries the selector, the class that hid it, the URL, the bytes and
+the owner. A file that a visible element also uses is not counted.
+
+No Lighthouse insight reports this. `image-delivery-insight` at most calls the
+file oversized. Run it on every template in the scan. It catches the classic
+Shopify `small--hide` / `medium-up--hide` paired-image pattern, desktop-only
+galleries that still load on mobile, and hidden `<video autoplay>` copies.
+
 ## Stage 3 - prove the fix
 
 ```bash
