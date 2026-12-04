@@ -76,7 +76,14 @@ top of the document changed height. Look at the announcement bar and the header.
 
 ## image-delivery-insight
 
-Almost always theme-owned and almost always the cheapest large win.
+Usually theme-owned and usually the cheapest large win. Each row is attributed:
+an app's creative (Attentive, a popup) routes to the app, not the theme.
+
+Read the snippet under each row before the URL. It usually names the Liquid
+problem: `src` on the original file (`img_url: 'master'` or no `width`),
+leftover lazysizes `data-src` / `data-widths`, `loading="lazy"` on the hero, no
+`width`/`height`. A row whose node is not an image element is a CSS background
+or a JS-created image: find it in the stylesheet or the app, not in the markup.
 
 - Serve through `image_url` with a `width` that matches the rendered size. A 1000px
   source rendered at 60px is the single most common finding on a Shopify collection
@@ -84,6 +91,15 @@ Almost always theme-owned and almost always the cheapest large win.
 - Use `image_tag` so `srcset` and `sizes` are emitted.
 - Shopify serves WebP automatically to supporting browsers; do not hand-convert.
 - Below-the-fold images get `loading: 'lazy'`. Above-the-fold does not.
+
+## unsized-images
+
+Legacy audit, still emitted, parsed per element. Attribution reads the selector
+and snippet for app fingerprints first (`rebuy`, `jdgm`, `okendo-`...), because a
+widget's product images come from `cdn.shopify.com` and the URL alone says
+theme. App rows route to the app's settings or vendor. Theme rows get `width`
+and `height` from `image_tag`, and the CSS must also set `height: auto`, or the
+height attribute stretches the image.
 
 ## render-blocking-insight
 
@@ -155,6 +171,14 @@ Third-party assets with short `max-age`. Not merchant-fixable for vendor scripts
 report as vendor cost. Theme assets on `cdn.shopify.com` are already cached
 aggressively, so a cache finding pointing at the theme usually means an asset is
 being served from the app proxy (`/apps/...`) rather than the CDN.
+
+`merge_findings.py` splits this insight in two. Theme assets stay a theme
+finding, with Lighthouse's savings prorated by their share of wasted bytes.
+Every other row is grouped by owner in a P3 "set by third parties" finding with
+`estimated_savings_ms` 0, so it never ranks as a P0. Seen live: a 650ms P0 that
+was all Heap, OneTrust, Yotpo and other vendor files, with no theme asset at
+all. Files behind `cdn.shopify.com/proxy/<hash>/<host>/` are attributed to the
+host inside the path.
 
 ## legacy-javascript-insight / duplicated-javascript-insight
 
