@@ -300,7 +300,7 @@ Do not quote its LCP as the Lighthouse number: the throttling method differs.
 A blocking script from Rebuy is not a theme fix. Reports that ignore this send
 merchants to edit markup they do not control. `shopify-apps.json` carries
 `owner` (theme / app / shopify / analytics / payment) and `surface` (settings /
-vendor / theme / none) for ~55 vendors. See `references/attribution.md`.
+vendor / theme / none) for ~60 vendors. See `references/attribution.md`.
 
 Group app-owned findings by app in their own report section, each with the
 measured cost and the route. That section is what the merchant forwards to each
@@ -346,7 +346,11 @@ Built 2026-08-09 against Lighthouse 13.4.1. Every insight id and JSON shape in
 `merge_findings.py` was read out of a live report from a real Shopify store, not
 recalled. Re-verify the audit ids after a Lighthouse major bump (re-run 2026-08-16: `lighthouse@13` lists 18 `insights/` audits, and all 4 ids referenced in `merge_findings.py`, namely `cls-culprits-insight`, `document-latency-insight`, `lcp-breakdown-insight` and `third-parties-insight`, are still among them. Re-run 2026-09-24 against 13.5.0: still 18 `insights/`
 audits, all 4 ids present, and the three `DIAGNOSTICS` ids verified in a live
-report):
+report. Re-run 2026-12-04 against 13.7.0 live reports from three stores: every
+audit id `merge_findings.py` reads is present, including `cache-insight`,
+`image-delivery-insight`, `unsized-images`, `network-requests` and the three
+best-practices ids `scan.sh` adds. `interaction-to-next-paint` is absent, as trap 1
+says):
 
 ```bash
 npx --yes lighthouse@13 --list-all-audits | grep insights/

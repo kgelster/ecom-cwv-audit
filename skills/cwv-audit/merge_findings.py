@@ -671,12 +671,17 @@ def run_validity(url, docs):
     return warnings, redirected
 
 
-def _owner_of(src_url, page_url, apps):
-    """(app, owner) for a console/cookie entry's source URL."""
-    bare = (src_url or "").split("?")[0].split("#")[0].rstrip("/")
+def _owner_of(src_url, page_urls, apps):
+    """(app, owner) for a console/cookie entry's source URL.
+
+    page_urls holds the requested URL and any final URL a run redirected to
+    (a Markets /en-ca hop), so inline errors on the redirected document still
+    read as the page's own, not as an unidentified third party.
+    """
+    bare = _page_key(src_url)
     if not bare:
         return "no source URL", "unknown"
-    if page_url and bare == page_url.split("?")[0].rstrip("/"):
+    if bare in page_urls:
         return "inline script in the HTML document [theme or app embed]", "unknown"
     if not bare.startswith("http"):
         return "not attributable to a URL", "unknown"
@@ -696,6 +701,8 @@ def console_findings(docs, page_url, apps):
     """
     if not any(a in (d.get("audits") or {}) for d in docs for a in CONSOLE_AUDITS):
         return None
+    page_urls = {_page_key(u) for u in [page_url] + [d.get("finalDisplayedUrl") or d.get("finalUrl")
+                                                     for d in docs] if u}
     errors, deprecations, cookies = {}, {}, {}
     for d in docs:
         audits = d.get("audits") or {}
@@ -707,7 +714,7 @@ def console_findings(docs, page_url, apps):
                 errors[key]["runs"] += 1
                 continue
             is_req = row.get("source") == "network" and "net::ERR_" in msg
-            app, owner = _owner_of(src, page_url, apps)
+            app, owner = _owner_of(src, page_urls, apps)
             errors[key] = {"kind": "request failed" if is_req else (row.get("source") or "error"),
                            "message": msg[:200], "url": src[:160], "app": app, "owner": owner,
                            "maybe_local_block": is_req and any(e in msg for e in LOCAL_BLOCK_ERRORS),
@@ -718,14 +725,14 @@ def console_findings(docs, page_url, apps):
             key = (msg[:200], src.split("?")[0])
             if key in deprecations:
                 continue
-            app, owner = _owner_of(src, page_url, apps)
+            app, owner = _owner_of(src, page_urls, apps)
             deprecations[key] = {"message": msg[:200], "url": src[:160], "app": app, "owner": owner}
         for row in ((audits.get("third-party-cookies") or {}).get("details") or {}).get("items") or []:
             src = row.get("url") or ""
             key = (row.get("name"), src.split("?")[0])
             if key in cookies:
                 continue
-            app, owner = _owner_of(src, page_url, apps)
+            app, owner = _owner_of(src, page_urls, apps)
             cookies[key] = {"name": row.get("name"), "url": src[:160], "app": app, "owner": owner}
 
     by_app = {}

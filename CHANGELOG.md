@@ -2,6 +2,12 @@
 
 All notable changes to this skill. Versions follow [Semantic Versioning](https://semver.org/): see the Versioning section of the README for what counts as major, minor, and patch here.
 
+## [1.3.1] - 2026-12-04
+
+### Fixed
+- Console errors and deprecations from the page's own document are attributed to the page after a redirect (a Markets `/en-ca` hop), not to an unidentified third party. This was a gap where #1 and #6 meet.
+- README and SKILL.md: the vendor count is ~60, and the INCONSISTENT LCP description matches the v1.3.0 behavior. Audit ids were re-verified against Lighthouse 13.7.0.
+
 ## [1.3.0] - 2026-12-04
 
 All of this release was proposed by [@mattmagi](https://github.com/mattmagi): PRs #1-#4 are his, and #11-#16 implement his issues #5-#10.
@@ -55,6 +61,7 @@ All of this release was proposed by [@mattmagi](https://github.com/mattmagi): PR
 
 Initial release: CrUX field triage, multi-run Lighthouse 13 in an isolated browser, third-party cost attributed to the owning Shopify app, scrolling CLS probe, and re-measurement on an unpublished theme.
 
+[1.3.1]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/kgelster/ecom-cwv-audit/compare/v1.0.0...v1.1.0
