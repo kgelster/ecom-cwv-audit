@@ -24,6 +24,7 @@
     "shopify.com/api",
     "shop.app",
     "/cdn/shopifycloud/",
+    "cdn.shopify.com/shopifycloud/",
     "/cdn/wpm/"
    ],
    "entity": "Shopify Platform",
