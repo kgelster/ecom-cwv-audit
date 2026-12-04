@@ -18,7 +18,13 @@ finds nothing and reports a clean site. Every id below was read out of a real
 Three non-insight diagnostics survived the cut and still carry per-script
 evidence no insight reports: unused-javascript, bootup-time and
 total-byte-weight. They are parsed by id (DIAGNOSTICS) and every row is
-attributed to the app that shipped the script.
+attributed to the app that shipped the script. unsized-images is parsed the
+same way, attributed by DOM fingerprint first, because an app widget's <img>
+is usually served from cdn.shopify.com and its URL alone says "theme".
+
+Image rows carry a truncated nodeSnippet. That one line usually shows the
+Liquid problem directly: src on the original file, leftover data-src, no
+width/height.
 
 Three best-practices audits ride along on the same runs (scan.sh adds them
 with --only-audits): errors-in-console, deprecations and third-party-cookies.
@@ -62,7 +68,9 @@ SEVERITY_MS = ((500, "P0"), (150, "P1"))   # by estimated savings
 
 # Legacy (non-insight) audits still emitted by Lighthouse 13.5 whose rows are
 # per-script. Parsed by exact id; everything else legacy is ignored.
-DIAGNOSTICS = ("unused-javascript", "bootup-time", "total-byte-weight")
+DIAGNOSTICS = ("unused-javascript", "bootup-time", "total-byte-weight", "unsized-images")
+
+SNIPPET_CHARS = 160    # nodeSnippet length on image rows
 
 # Best-practices audits scan.sh collects alongside performance. Not scored into
 # the ranking; reported per page with each entry attributed to its owner.
@@ -133,6 +141,68 @@ def attribute(urls: list, entity: str, apps: list) -> dict:
         "perf_notes": "",
         "matched_on": None,
     }
+
+
+def attribute_node(node, url, apps) -> dict:
+    """Attribute a DOM row: app fingerprint in the selector or snippet first, URL second.
+
+    Apps render inside theme sections and serve product images from the Shopify
+    CDN, so a Rebuy widget's <img> has a cdn.shopify.com URL. Matching the URL
+    alone would call it theme markup.
+    """
+    node = node if isinstance(node, dict) else {}
+    blob = f"{node.get('selector') or ''} {node.get('snippet') or ''}".lower()
+    for row in apps:
+        for needle in row.get("dom", []):
+            if needle in blob:
+                return {"app": row.get("app") or row.get("entity"),
+                        "owner": row.get("owner", "unknown"),
+                        "surface": row.get("surface", "none"),
+                        "route": row.get("route", ""), "matched_on": f"dom:{needle}"}
+    if url and str(url).startswith("http"):
+        return attribute([str(url)], "", apps)
+    return {"app": "unattributed", "owner": "unknown", "surface": "none",
+            "route": "", "matched_on": None}
+
+
+def snippet_of(node, url=""):
+    """Truncated nodeSnippet, or a note when Lighthouse tied the URL to the wrong node.
+
+    Lighthouse sometimes pins an image URL to an unrelated node (a <script> in
+    <head>, a section wrapper). That happens for CSS backgrounds and images
+    created from JS. Printing that snippet as "the <img>" would mislead.
+    """
+    if not isinstance(node, dict) or not node.get("snippet"):
+        return None
+    snip = " ".join(str(node["snippet"]).split())
+    tag = snip[1:].split(" ", 1)[0].split(">", 1)[0].lower()
+    fname = str(url).split("?")[0].rsplit("/", 1)[-1][:20]
+    if tag not in ("img", "video", "source", "picture", "image", "svg") and not (fname and fname in snip):
+        return f"(node is <{tag}>, not the image: CSS background or JS-created image)"
+    return snip[:SNIPPET_CHARS] + ("..." if len(snip) > SNIPPET_CHARS else "")
+
+
+def ex_images(audit, apps):
+    """image-delivery-insight with selector, owner and snippet per row."""
+    rows = _flatten_rows(audit.get("details") or {})
+    ev, owners = [], set()
+    for row in rows[:MAX_NODES]:
+        node, url = row.get("node"), str(row.get("url") or "")
+        snip = snippet_of(node, url)
+        # A node Lighthouse pinned to the wrong element must not drive attribution.
+        trusted = node if snip and not snip.startswith("(node is") else None
+        attr = attribute_node(trusted, url, apps)
+        owners.add(attr["owner"])
+        bits = [url[:110], f"wastedBytes={round((row.get('wastedBytes') or 0) / 1024)}KB",
+                f"{attr['app']} [{attr['owner']}]"]
+        ev.append(" | ".join(bits))
+        if snip:
+            ev.append(f"  {snip}")
+    extra = len(rows) - MAX_NODES
+    if extra > 0:
+        ev.append(f"... and {extra} more")
+    owner = owners.pop() if len(owners) == 1 else ("mixed" if owners else "theme")
+    return audit.get("title", "issue"), ev, owner
 
 
 # --- insight extractors ------------------------------------------------------
@@ -258,6 +328,16 @@ def diagnostic_finding(audit_id, audit, apps, page_url=""):
     ev, owners = [], set()
     for row in rows[:MAX_NODES]:
         url = str(row.get("url") or "")
+        if audit_id == "unsized-images":
+            node = row.get("node")
+            attr = attribute_node(node, url, apps)
+            owners.add(attr["owner"])
+            sel = (node or {}).get("selector") or "(no selector)"
+            ev.append(f"{str(sel)[:90]} | {url[:110] or '(no url)'} | {attr['app']} [{attr['owner']}]")
+            snip = snippet_of(node, url)
+            if snip:
+                ev.append(f"  {snip}")
+            continue
         if audit_id == "unused-javascript":
             cost = (f"{round((row.get('wastedBytes') or 0) / 1024)}KB unused "
                     f"of {round((row.get('totalBytes') or 0) / 1024)}KB")
@@ -303,7 +383,9 @@ EXTRACTORS = {
 }
 
 
-def extract(audit_id, audit):
+def extract(audit_id, audit, apps=None):
+    if audit_id == "image-delivery-insight":
+        return ex_images(audit, apps or [])
     fn = EXTRACTORS.get(audit_id)
     if fn:
         return fn(audit)
@@ -439,7 +521,9 @@ def summarise_url(url, docs):
         if score == 1 and sv == 0 and audit_id != "lcp-breakdown-insight":
             continue                       # passing and nothing to save
 
-        head, ev = extract(audit_id, audit)
+        res = extract(audit_id, audit, apps)
+        head, ev = res[0], res[1]
+        owner = res[2] if len(res) > 2 else "theme"
         # A finding with no savings and no evidence is noise, not a finding.
         if not ev and sv == 0 and audit_id != "lcp-breakdown-insight":
             continue
@@ -450,8 +534,8 @@ def summarise_url(url, docs):
             "severity": severity(sv, score),
             "estimated_savings_ms": round(sv),
             "score": score,
-            "owner": "theme",
-            "evidence": ev[:MAX_NODES + 3],
+            "owner": owner,
+            "evidence": ev[:2 * MAX_NODES + 3],
         })
 
     out["console"] = console_findings(docs, url, apps)
