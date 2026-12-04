@@ -21,6 +21,10 @@ python3 $SKILL/field.py --origin https://store.com --out $OUT
 python3 $SKILL/field.py --origin https://store.com --url https://store.com/products/x --out $OUT
 ```
 
+`field.py` defaults to `--form-factor PHONE`. When stage 1 runs
+`FORM_FACTOR=desktop`, query field data with `--form-factor DESKTOP` too, so the
+desktop lab report sits beside desktop field data, not phone data.
+
 Needs `CRUX_API_KEY` (free Google Cloud key, 150 queries/min, no billing). The
 script prints exact provisioning steps if it is missing. There is no keyless
 workaround: the PageSpeed Insights endpoint returns 429 almost immediately.
@@ -51,6 +55,7 @@ RUM, which is segmented by page type and beats CrUX for a store. It is gated: se
 bash $SKILL/scan.sh $OUT/baseline https://store.com/ https://store.com/collections/all https://store.com/products/x
 RUNS=5 bash $SKILL/scan.sh $OUT/baseline <urls>      # tighter noise band
 FORM_FACTOR=desktop bash $SKILL/scan.sh $OUT/d <urls>
+python3 $SKILL/field.py --origin https://store.com --form-factor DESKTOP --out $OUT/d   # match the lab form factor
 ```
 
 Default URL set for a Shopify store is the three templates Shopify's own speed
@@ -75,6 +80,11 @@ summary is roughly 8-20KB, growing with the number of pages.
 
 Findings are ranked by estimated milliseconds saved, and every third-party group
 is attributed to a Shopify app with a fix route, via `shopify-apps.json`.
+
+A page with more than 10 link preloads (`rel=preload` and `rel=modulepreload`,
+counted from `network-requests`) gets a `link-preload-count` finding, owner-split.
+No insight reports it, and every preload past Shopify's budget competes with the
+LCP image. See the preload budget in `references/theme-rules.md`.
 
 Each page also lists the scored audits that passed in **every** run under
 "Passing in every run, do not regress". A fix must not break any of them.

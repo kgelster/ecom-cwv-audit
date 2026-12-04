@@ -66,6 +66,12 @@ SCORED_MODES = ("binary", "numeric", "metricSavings")
 # (core/gather/driver/environment.js, SLOW_CPU_BENCHMARK_INDEX_THRESHOLD).
 SLOW_HOST_BENCHMARK = 1000
 
+# Link preloads (rel=preload and rel=modulepreload) counted from network-requests.
+# Shopify sends at most 10 preload Link headers per response (theme-rules.md,
+# preload budget). Past that, every extra preload competes with the LCP image.
+PRELOAD_BUDGET = 10
+PRELOAD_P1 = 20
+
 
 def rate(label: str, value) -> str:
     for _, (lbl, _u, good, poor) in METRICS.items():
@@ -441,6 +447,9 @@ def summarise_url(url, docs):
 
     _check_lcp_consistency(out)
     out["findings"].sort(key=lambda f: (-f.get("estimated_savings_ms", 0), f.get("severity", "P3")))
+    pf = preload_finding(ref, apps)        # no ms estimate, so it goes after the ranked ones
+    if pf:
+        out["findings"].append(pf)
     return out
 
 
@@ -531,6 +540,49 @@ def third_party_finding(audit, apps):
         "third_parties": groups,
         "evidence": [f"{g['app']} [{g['owner']}]: {g['main_thread_ms']}ms, {g['transfer_kb']}KB"
                      for g in groups],
+    }
+
+
+def preload_finding(doc, apps):
+    """Count link preloads in network-requests; flag a count over the budget.
+
+    No insight reports this. Archetype themes (Expanse 5.x seen live) ship a
+    preload-js snippet that modulepreloads every import-map module on every
+    page: 86 requests on one store, all queued ahead of the LCP image.
+    isLinkPreload covers rel=modulepreload as well as rel=preload (verified
+    against the DOM on a live store: 44 of 44 modulepreload hrefs flagged).
+    """
+    rows = ((((doc.get("audits") or {}).get("network-requests") or {}).get("details") or {})
+            .get("items") or [])
+    pre = [r for r in rows if r.get("isLinkPreload")]
+    if len(pre) <= PRELOAD_BUDGET:
+        return None
+    by_type, by_owner = {}, {}
+    for r in pre:
+        t = r.get("resourceType") or "Other"
+        by_type[t] = by_type.get(t, 0) + 1
+        a = attribute([str(r.get("url") or "")], "", apps)
+        k = f"{a['app']} [{a['owner']}]"
+        by_owner[k] = by_owner.get(k, 0) + 1
+    kb = round(sum(r.get("transferSize") or 0 for r in pre) / 1024)
+    ev = [", ".join(f"{n} {t}" for t, n in sorted(by_type.items(), key=lambda kv: -kv[1])),
+          "by owner: " + ", ".join(f"{k}: {n}" for k, n in
+                                   sorted(by_owner.items(), key=lambda kv: -kv[1])[:6]),
+          f"{kb}KB transferred by preloaded requests"]
+    ev += [f"{str(r.get('url'))[:110]} | {r.get('resourceType')} | {r.get('priority')}"
+           for r in pre[:3]]
+    if by_type.get("Script", 0) > PRELOAD_BUDGET:
+        ev.append("Mostly scripts: look for a snippet that modulepreloads the whole import map "
+                  "(Archetype's preload-js). Preload only what the first render needs.")
+    return {
+        "id": "link-preload-count",
+        "title": "Too many link preloads",
+        "headline": f"{len(pre)} preloaded requests (budget {PRELOAD_BUDGET}); they compete with the LCP image",
+        "severity": "P1" if len(pre) >= PRELOAD_P1 else "P2",
+        "estimated_savings_ms": 0,
+        "score": None,
+        "owner": "theme" if all(k.endswith("[theme]") for k in by_owner) else "mixed",
+        "evidence": ev,
     }
 
 
