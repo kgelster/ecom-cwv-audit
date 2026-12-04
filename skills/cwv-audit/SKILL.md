@@ -148,8 +148,9 @@ needs an isolated browser.
    `uses-responsive-images` and friends are gone. Parse the `*-insight` ids,
    plus the three per-script diagnostics that survived: `unused-javascript`,
    `bootup-time` and `total-byte-weight` (verified present in 13.5.0). Those three
-   name the bundle, which the insights do not. A parser written from memory
-   returns nothing and looks like a clean site.
+   name the bundle, which the insights do not. `unsized-images` also survived and
+   is parsed per element. A parser written from memory returns nothing and looks
+   like a clean site.
 3. **A single run proves nothing.** Never report an improvement smaller than the
    spread the harness measured. `summary.md` prints the noise band; honor it.
 4. **`third-parties-insight` scores 1 with no `metricSavings`** even when it has

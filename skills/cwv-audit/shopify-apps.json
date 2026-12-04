@@ -2,7 +2,8 @@
  "_comment": "Third-party network entity -> Shopify app -> fix route. Used by merge_findings.py to attribute Lighthouse third-parties-insight rows. Matching is substring-on-hostname, most specific match wins. Seeded from ecom-a11y-audit/skills/a11y-audit/references/shopify-attribution.md, remapped from CSS selectors to script hostnames because third-parties-insight keys on network entities, not DOM.",
  "_owner_values": "theme | app | shopify | analytics | payment | unknown",
  "_surface_values": "settings (app has a config/custom-CSS field that can reach it) | vendor (only the vendor can change it) | theme (merchant controls the embed) | none",
- "version": "2026-09-24",
+ "_dom_values": "Optional. Lowercase substrings of a Lighthouse node's selector or snippet (class prefixes, ids). Used for DOM rows such as unsized-images, where an app widget's <img> is served from cdn.shopify.com and the URL alone says theme. A DOM match wins over the URL match. Seeded from ecom-a11y-audit's shopify-attribution.md fingerprints.",
+ "version": "2026-12-04",
  "first_party": [
   {
    "match": [
@@ -37,6 +38,9 @@
    "match": [
     "rebuyengine.com"
    ],
+   "dom": [
+    "rebuy"
+   ],
    "entity": "Rebuy",
    "app": "Rebuy Personalization Engine",
    "category": "upsell / cart",
@@ -49,6 +53,10 @@
    "match": [
     "okendo.io",
     "okendo.reviews"
+   ],
+   "dom": [
+    "okendo",
+    "oke-"
    ],
    "entity": "Okendo",
    "app": "Okendo Reviews",
@@ -63,6 +71,10 @@
     "klaviyo.com",
     "klaviyo-media.com"
    ],
+   "dom": [
+    "klaviyo",
+    "kl-private"
+   ],
    "entity": "Klaviyo",
    "app": "Klaviyo",
    "category": "email / popups",
@@ -76,6 +88,9 @@
     "judge.me",
     "judgeme"
    ],
+   "dom": [
+    "jdgm"
+   ],
    "entity": "Judge.me",
    "app": "Judge.me Reviews",
    "category": "reviews",
@@ -87,6 +102,9 @@
   {
    "match": [
     "loox.io"
+   ],
+   "dom": [
+    "loox"
    ],
    "entity": "Loox",
    "app": "Loox Reviews",
@@ -100,6 +118,9 @@
    "match": [
     "yotpo.com"
    ],
+   "dom": [
+    "yotpo"
+   ],
    "entity": "Yotpo",
    "app": "Yotpo Reviews / Loyalty",
    "category": "reviews / loyalty",
@@ -111,6 +132,9 @@
   {
    "match": [
     "stamped.io"
+   ],
+   "dom": [
+    "stamped-"
    ],
    "entity": "Stamped",
    "app": "Stamped Reviews",
@@ -125,6 +149,9 @@
     "privy.com",
     "privy.io"
    ],
+   "dom": [
+    "privy"
+   ],
    "entity": "Privy",
    "app": "Privy Popups",
    "category": "popups",
@@ -138,6 +165,9 @@
     "attentivemobile.com",
     "attn.tv"
    ],
+   "dom": [
+    "attentive"
+   ],
    "entity": "Attentive",
    "app": "Attentive SMS",
    "category": "SMS capture",
@@ -149,6 +179,9 @@
   {
    "match": [
     "postscript.io"
+   ],
+   "dom": [
+    "postscript"
    ],
    "entity": "Postscript",
    "app": "Postscript SMS",
@@ -163,6 +196,9 @@
     "rechargecdn.com",
     "rechargeapps.com"
    ],
+   "dom": [
+    "recharge"
+   ],
    "entity": "Recharge",
    "app": "Recharge Subscriptions",
    "category": "subscriptions",
@@ -175,6 +211,9 @@
    "match": [
     "gorgias.chat",
     "gorgias.com"
+   ],
+   "dom": [
+    "gorgias"
    ],
    "entity": "Gorgias",
    "app": "Gorgias Chat",
@@ -189,6 +228,9 @@
     "tidio.co",
     "tidiochat.com"
    ],
+   "dom": [
+    "tidio"
+   ],
    "entity": "Tidio",
    "app": "Tidio Chat",
    "category": "support chat",
@@ -201,6 +243,9 @@
     "swymrelay.com",
     "swymstore"
    ],
+   "dom": [
+    "swym"
+   ],
    "entity": "Swym",
    "app": "Swym Wishlist",
    "category": "wishlist",
@@ -211,6 +256,9 @@
   {
    "match": [
     "smile.io"
+   ],
+   "dom": [
+    "smile-ui"
    ],
    "entity": "Smile.io",
    "app": "Smile.io Loyalty",
@@ -223,6 +271,9 @@
   {
    "match": [
     "nosto.com"
+   ],
+   "dom": [
+    "nosto"
    ],
    "entity": "Nosto",
    "app": "Nosto",
@@ -238,6 +289,9 @@
     "algolianet.com",
     "algolia.com"
    ],
+   "dom": [
+    "algolia"
+   ],
    "entity": "Algolia",
    "app": "Algolia Search",
    "category": "search",
@@ -251,6 +305,10 @@
     "boost-cdn",
     "boostsd"
    ],
+   "dom": [
+    "boost-pfs",
+    "boost-sd"
+   ],
    "entity": "Boost",
    "app": "Boost AI Search & Discovery",
    "category": "search / filters",
@@ -263,6 +321,9 @@
     "searchanise.com",
     "searchserverapi.com"
    ],
+   "dom": [
+    "snize"
+   ],
    "entity": "Searchanise",
    "app": "Searchanise (Snize)",
    "category": "search",
@@ -273,6 +334,9 @@
   {
    "match": [
     "convermax.com"
+   ],
+   "dom": [
+    "convermax"
    ],
    "entity": "Convermax",
    "app": "Convermax YMM Fitment",
@@ -286,6 +350,9 @@
     "getshogun.com",
     "shogun.com"
    ],
+   "dom": [
+    "shogun"
+   ],
    "entity": "Shogun",
    "app": "Shogun Page Builder",
    "category": "page builder",
@@ -298,6 +365,9 @@
    "match": [
     "pagefly.io"
    ],
+   "dom": [
+    "pagefly"
+   ],
    "entity": "PageFly",
    "app": "PageFly Page Builder",
    "category": "page builder",
@@ -309,6 +379,9 @@
    "match": [
     "gempages.net",
     "gempages.com"
+   ],
+   "dom": [
+    "gempages"
    ],
    "entity": "GemPages",
    "app": "GemPages",

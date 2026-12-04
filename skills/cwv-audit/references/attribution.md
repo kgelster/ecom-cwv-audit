@@ -22,6 +22,17 @@ involved.
 and falls back to the entity name only for display. Hostnames with no match are
 reported as **unidentified**, never guessed.
 
+## DOM rows: fingerprint first
+
+Some audits report elements, not requests: `unsized-images`, and the node under
+each `image-delivery-insight` row. An app widget's product image is served from
+`cdn.shopify.com`, so its URL says theme. For these rows `merge_findings.py`
+checks the selector and snippet against each app's `dom` fingerprints in
+`shopify-apps.json` (class prefixes such as `rebuy`, `jdgm`, `oke-`) and lets
+that match win over the URL. Seen live: two `unsized-images` rows on a coffee
+store were `div.rebuy-product-media > a.rebuy-product-image > img` with
+`cdn.shopify.com` URLs. Rebuy's, not the theme's.
+
 ## Owner values
 
 | owner | meaning | fix route |
