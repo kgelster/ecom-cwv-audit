@@ -79,6 +79,15 @@ is attributed to a Shopify app with a fix route, via `shopify-apps.json`.
 Each page also lists the scored audits that passed in **every** run under
 "Passing in every run, do not regress". A fix must not break any of them.
 
+Each page also lists console errors, deprecations and third-party cookies, from
+the same runs (`scan.sh` adds those three best-practices audits). Every entry is
+grouped under the app that owns its source URL, next to that app's measured
+cost. "This app costs 600ms and throws on every page" is the strongest removal
+argument a report can make. These never enter the millisecond ranking. A request
+that failed with connection refused or an unresolved name usually means a DNS
+filter or blocker on the measuring host: re-scan from an unfiltered network
+before calling the app broken, because its cost is missing from the scan too.
+
 The harness line prints the host `benchmarkIndex` (also recorded in
 `scan-meta.json`). Below 1000 the summary prints SLOW HOST: the machine is slow
 enough that the simulated CPU throttle overstates TBT and LCP. Re-run on an idle
