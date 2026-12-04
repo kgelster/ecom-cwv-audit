@@ -9,7 +9,9 @@
 #   CHROME_PATH=/path/to/chrome scan.sh ...   # override browser autodetect
 #
 # Output files (N = 1-based URL index, R = 1-based run index):
-#   OUTDIR/lh-N-R-<slug>.json   Lighthouse performance category, one per run
+#   OUTDIR/lh-N-R-<slug>.json   Lighthouse performance category plus three
+#                               best-practices audits (console errors,
+#                               deprecations, third-party cookies), one per run
 #   OUTDIR/urls.tsv             index of N <TAB> URL
 #   OUTDIR/scan-meta.json       harness settings, for reproducibility
 #   OUTDIR/scan-errors.log      stderr from every failed invocation
@@ -34,6 +36,10 @@ OUTDIR="$1"; shift
 RUNS="${RUNS:-3}"
 FORM_FACTOR="${FORM_FACTOR:-mobile}"
 LH_MAJOR="${LH_MAJOR:-13}"
+# Best-practices audits collected from the same runs: no extra navigation. An
+# app that costs 400KB AND throws on every page is the strongest removal case a
+# report can make, and --only-categories=performance alone drops these.
+EXTRA_AUDITS="errors-in-console,deprecations,third-party-cookies"
 
 mkdir -p "$OUTDIR"
 : > "$OUTDIR/urls.tsv"
@@ -85,6 +91,7 @@ cat > "$OUTDIR/scan-meta.json" <<META
   "runs_per_url": $RUNS,
   "form_factor": "$FORM_FACTOR",
   "lighthouse_major": "$LH_MAJOR",
+  "extra_audits": "$EXTRA_AUDITS",
   "chrome_path": "$CHROME_PATH",
   "isolated_profile": true,
   "warmed_before_measuring": true
@@ -119,6 +126,7 @@ for url in "$@"; do
     # shellcheck disable=SC2086  # PRESET_ARGS must stay unquoted; see note above
     npx --yes "lighthouse@$LH_MAJOR" "$url" \
       --only-categories=performance \
+      --only-audits="$EXTRA_AUDITS" \
       $PRESET_ARGS \
       --output=json --output-path="$OUTDIR/lh-$i-$r-$slug.json" \
       --chrome-flags="$CHROME_FLAGS" \

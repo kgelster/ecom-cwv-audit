@@ -20,6 +20,12 @@ evidence no insight reports: unused-javascript, bootup-time and
 total-byte-weight. They are parsed by id (DIAGNOSTICS) and every row is
 attributed to the app that shipped the script.
 
+Three best-practices audits ride along on the same runs (scan.sh adds them
+with --only-audits): errors-in-console, deprecations and third-party-cookies.
+They never enter the millisecond ranking. They are listed per page, attributed
+by source URL, so a costly app that is also throwing errors is visible as one
+line in the report.
+
 Stdlib only. No pip installs.
 
 Usage:
@@ -57,6 +63,15 @@ SEVERITY_MS = ((500, "P0"), (150, "P1"))   # by estimated savings
 # Legacy (non-insight) audits still emitted by Lighthouse 13.5 whose rows are
 # per-script. Parsed by exact id; everything else legacy is ignored.
 DIAGNOSTICS = ("unused-javascript", "bootup-time", "total-byte-weight")
+
+# Best-practices audits scan.sh collects alongside performance. Not scored into
+# the ranking; reported per page with each entry attributed to its owner.
+CONSOLE_AUDITS = ("errors-in-console", "deprecations", "third-party-cookies")
+
+# Request failures that a DNS filter, VPN or ad blocker on the measuring host
+# produces. They read as "the app is broken" when the app was never reached.
+LOCAL_BLOCK_ERRORS = ("ERR_CONNECTION_REFUSED", "ERR_NAME_NOT_RESOLVED",
+                      "ERR_BLOCKED_BY_CLIENT", "ERR_ADDRESS_INVALID")
 
 # Lighthouse's own pass line. Used for the do-not-regress list.
 PASS_SCORE = 0.9
@@ -439,9 +454,103 @@ def summarise_url(url, docs):
             "evidence": ev[:MAX_NODES + 3],
         })
 
+    out["console"] = console_findings(docs, url, apps)
+    _link_console_to_cost(out)
     _check_lcp_consistency(out)
     out["findings"].sort(key=lambda f: (-f.get("estimated_savings_ms", 0), f.get("severity", "P3")))
     return out
+
+
+def _owner_of(src_url, page_url, apps):
+    """(app, owner) for a console/cookie entry's source URL."""
+    bare = (src_url or "").split("?")[0].split("#")[0].rstrip("/")
+    if not bare:
+        return "no source URL", "unknown"
+    if page_url and bare == page_url.split("?")[0].rstrip("/"):
+        return "inline script in the HTML document [theme or app embed]", "unknown"
+    if not bare.startswith("http"):
+        return "not attributable to a URL", "unknown"
+    a = attribute([bare], "", apps)
+    if a["matched_on"] is None:
+        # One bucket per host. Lumping every unknown vendor into one
+        # "unidentified" line hides which one is erroring.
+        return f"unidentified: {bare.split('/')[2]}", "unknown"
+    return a["app"], a["owner"]
+
+
+def console_findings(docs, page_url, apps):
+    """Console errors, deprecations and third-party cookies, deduplicated over runs.
+
+    Returns None when the scan did not collect these audits (a scan.sh older than
+    this parser), so the report can say "not collected" rather than "none".
+    """
+    if not any(a in (d.get("audits") or {}) for d in docs for a in CONSOLE_AUDITS):
+        return None
+    errors, deprecations, cookies = {}, {}, {}
+    for d in docs:
+        audits = d.get("audits") or {}
+        for row in ((audits.get("errors-in-console") or {}).get("details") or {}).get("items") or []:
+            src = (row.get("sourceLocation") or {}).get("url") or ""
+            msg = str(row.get("description") or "")
+            key = (row.get("source"), msg[:200], src.split("?")[0])
+            if key in errors:
+                errors[key]["runs"] += 1
+                continue
+            is_req = row.get("source") == "network" and "net::ERR_" in msg
+            app, owner = _owner_of(src, page_url, apps)
+            errors[key] = {"kind": "request failed" if is_req else (row.get("source") or "error"),
+                           "message": msg[:200], "url": src[:160], "app": app, "owner": owner,
+                           "maybe_local_block": is_req and any(e in msg for e in LOCAL_BLOCK_ERRORS),
+                           "runs": 1}
+        for row in ((audits.get("deprecations") or {}).get("details") or {}).get("items") or []:
+            src = (row.get("source") or {}).get("url") or ""
+            msg = str(row.get("value") or "")
+            key = (msg[:200], src.split("?")[0])
+            if key in deprecations:
+                continue
+            app, owner = _owner_of(src, page_url, apps)
+            deprecations[key] = {"message": msg[:200], "url": src[:160], "app": app, "owner": owner}
+        for row in ((audits.get("third-party-cookies") or {}).get("details") or {}).get("items") or []:
+            src = row.get("url") or ""
+            key = (row.get("name"), src.split("?")[0])
+            if key in cookies:
+                continue
+            app, owner = _owner_of(src, page_url, apps)
+            cookies[key] = {"name": row.get("name"), "url": src[:160], "app": app, "owner": owner}
+
+    by_app = {}
+    for kind, rows in (("errors", errors), ("deprecations", deprecations), ("cookies", cookies)):
+        for r in rows.values():
+            g = by_app.setdefault(r["app"], {"app": r["app"], "owner": r["owner"],
+                                             "errors": [], "deprecations": [], "cookies": []})
+            g[kind].append(r)
+    groups = sorted(by_app.values(),
+                    key=lambda g: (-sum(e["kind"] != "request failed" for e in g["errors"]),
+                                   -len(g["errors"]), -len(g["deprecations"]), -len(g["cookies"])))
+    return {
+        "runs": len(docs),
+        "error_count": len(errors),
+        "local_block_suspected": sum(e["maybe_local_block"] for e in errors.values()),
+        "deprecation_count": len(deprecations),
+        "cookie_count": len(cookies),
+        "by_app": groups,
+    }
+
+
+def _link_console_to_cost(out):
+    """Put an app's measured cost next to its console errors.
+
+    "This app costs 600ms and is throwing" is the line a merchant acts on.
+    """
+    con = out.get("console")
+    if not con:
+        return
+    cost = {}
+    for f in out["findings"]:
+        for g in f.get("third_parties") or []:
+            cost[g["app"]] = f"{g['main_thread_ms']}ms main thread, {g['transfer_kb']}KB"
+    for g in con["by_app"]:
+        g["cost"] = cost.get(g["app"], "")
 
 
 def audit_states(docs):
@@ -597,6 +706,8 @@ def render(result, compare=None) -> str:
                              f"| {g['transfer_kb']}KB | {route} |")
             L.append("")
 
+        L += render_console(page.get("console"))
+
         passing = (page.get("audit_states") or {}).get("passing") or []
         if passing:
             L += [f"### Passing in every run ({len(passing)}), do not regress", "",
@@ -605,6 +716,44 @@ def render(result, compare=None) -> str:
     if compare:
         L += ["", "## Before / after", ""] + compare
     return "\n".join(L)
+
+
+def render_console(con):
+    if con is None:
+        return ["### Console errors, deprecations, third-party cookies", "",
+                "Not collected: this scan predates scan.sh's best-practices audits. "
+                "Undetermined, not clean.", ""]
+    L = [f"### Console errors ({con['error_count']}), deprecations ({con['deprecation_count']}), "
+         f"third-party cookies ({con['cookie_count']})", ""]
+    if not con["by_app"]:
+        return L + [f"None in {con['runs']} run(s).", ""]
+    if con["local_block_suspected"]:
+        L += [f"> {con['local_block_suspected']} request(s) failed with a connection refused or "
+              "unresolved name. That is usually a DNS filter, VPN or blocker on the measuring "
+              "host, not a broken app. Those vendors were never reached, so their cost is "
+              "also missing from the numbers above. Re-scan from an unfiltered network before "
+              "calling either.", ""]
+    for g in con["by_app"]:
+        js = [e for e in g["errors"] if e["kind"] != "request failed"]
+        req = [e for e in g["errors"] if e["kind"] == "request failed"]
+        bits = []
+        if js:
+            bits.append(f"{len(js)} JS error(s)")
+        if req:
+            bits.append(f"{len(req)} failed request(s)")
+        if g["deprecations"]:
+            bits.append(f"{len(g['deprecations'])} deprecation(s)")
+        if g["cookies"]:
+            bits.append(f"{len(g['cookies'])} cookie(s): "
+                        + ", ".join(sorted({c['name'] for c in g['cookies']}))[:80])
+        cost = f" | costs {g['cost']}" if g.get("cost") else ""
+        L.append(f"- **{g['app']}** [{g['owner']}]: {'; '.join(bits)}{cost}")
+        for e in (js + req)[:3]:
+            seen = f" ({e['runs']}/{con['runs']} runs)" if con["runs"] > 1 else ""
+            L.append(f"  - {e['kind']}: {e['message'][:120]}{seen} <- {e['url'][:90]}")
+        for e in g["deprecations"][:2]:
+            L.append(f"  - deprecated: {e['message'][:140]}")
+    return L + [""]
 
 
 def compare_dirs(candidate, baseline_dir):
