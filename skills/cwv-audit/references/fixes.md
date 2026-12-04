@@ -156,6 +156,14 @@ report as vendor cost. Theme assets on `cdn.shopify.com` are already cached
 aggressively, so a cache finding pointing at the theme usually means an asset is
 being served from the app proxy (`/apps/...`) rather than the CDN.
 
+`merge_findings.py` splits this insight in two. Theme assets stay a theme
+finding, with Lighthouse's savings prorated by their share of wasted bytes.
+Every other row is grouped by owner in a P3 "set by third parties" finding with
+`estimated_savings_ms` 0, so it never ranks as a P0. Seen live: a 650ms P0 that
+was all Heap, OneTrust, Yotpo and other vendor files, with no theme asset at
+all. Files behind `cdn.shopify.com/proxy/<hash>/<host>/` are attributed to the
+host inside the path.
+
 ## legacy-javascript-insight / duplicated-javascript-insight
 
 Polyfills and duplicate bundles. On a Shopify store these are nearly always

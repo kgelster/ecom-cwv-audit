@@ -32,6 +32,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import statistics
 import sys
 
@@ -90,6 +91,12 @@ def load_apps() -> list:
     return rows
 
 
+def unproxy(url: str) -> str:
+    """cdn.shopify.com/proxy/<hash>/<host>/... is Shopify's CDN in front of an
+    app's own file. The host inside the path is the owner, not the theme."""
+    return re.sub(r"cdn\.shopify\.com/proxy/[0-9a-f]+/", "", str(url))
+
+
 def attribute(urls: list, entity: str, apps: list) -> dict:
     """Attribute a third-party group to a Shopify app.
 
@@ -97,7 +104,7 @@ def attribute(urls: list, entity: str, apps: list) -> dict:
     names come from third-party-web and are sometimes wrong for Shopify
     ecosystem scripts: cdn.ywxi.net (TrustedSite) reports as 'Tencent'.
     """
-    blob = " ".join(urls).lower()
+    blob = " ".join(unproxy(u) for u in urls).lower()
     for row in apps:
         for needle in row.get("match", []):
             if needle.lower() in blob:
@@ -421,6 +428,13 @@ def summarise_url(url, docs):
                 out["findings"].append(tp)
             continue
 
+        # Cache-Control on a vendor's host is not theme work. Split by owner so
+        # a P0 made of Amazon, Meta and Afterpay files does not read as a theme fix.
+        if audit_id == "cache-insight":
+            if not (score == 1 and sv == 0):
+                out["findings"].extend(cache_findings(audit, apps))
+            continue
+
         if score == 1 and sv == 0 and audit_id != "lcp-breakdown-insight":
             continue                       # passing and nothing to save
 
@@ -498,6 +512,92 @@ def _check_lcp_consistency(out):
                 "Do not optimize these phases; trace the real LCP element with "
                 "chrome-devtools-mcp (performance_start_trace, then LCPBreakdown).")
             f["severity"] = "P1"
+
+
+def _ttl(ms) -> str:
+    if not isinstance(ms, (int, float)) or ms <= 0:
+        return "none"
+    for unit, size in (("d", 86400000), ("h", 3600000), ("m", 60000), ("s", 1000)):
+        if ms >= size:
+            return f"{round(ms / size)}{unit}"
+    return f"{round(ms)}ms"
+
+
+def cache_findings(audit, apps):
+    """Split cache-insight into a theme finding and a vendor-owned one.
+
+    Only theme assets (Shopify CDN theme files) take a Cache-Control the
+    merchant can influence. Every other row's lifetime is set by the vendor or
+    by Shopify, so those rows are routed to the owner and kept out of the
+    ranking. Lighthouse gives one savings figure for the whole insight; the
+    theme share of it is prorated by wasted bytes.
+    """
+    rows = (audit.get("details") or {}).get("items") or []
+    sv, score = savings_ms(audit), audit.get("score")
+    theme, other = [], {}
+    for row in rows:
+        url = str(row.get("url") or "")
+        attr = attribute([url], "", apps)
+        if attr["owner"] == "theme":
+            theme.append(row)
+            continue
+        bare = unproxy(url)
+        name = (attr["app"] if attr["matched_on"]
+                else f"unidentified: {bare.split('/')[2] if '//' in bare else bare[:60]}")
+        g = other.setdefault(name, {"app": name, "owner": attr["owner"],
+                                    "route": attr["route"] if attr["matched_on"] else "",
+                                    "files": 0, "wasted": 0, "ttls": set()})
+        g["files"] += 1
+        g["wasted"] += row.get("wastedBytes") or 0
+        g["ttls"].add(_ttl(row.get("cacheLifetimeMs")))
+
+    total = sum(r.get("wastedBytes") or 0 for r in rows)
+    theme_bytes = sum(r.get("wastedBytes") or 0 for r in theme)
+    share = theme_bytes / total if total else (len(theme) / len(rows) if rows else 0)
+    out = []
+    if theme:
+        theme_sv = sv * share
+        ev = [f"{str(r.get('url'))[:110]} | wastedBytes={round((r.get('wastedBytes') or 0) / 1024)}KB "
+              f"| ttl {_ttl(r.get('cacheLifetimeMs'))}" for r in theme[:MAX_NODES]]
+        if len(theme) > MAX_NODES:
+            ev.append(f"... and {len(theme) - MAX_NODES} more")
+        if sv:
+            ev.append(f"Savings are {round(100 * share)}% of Lighthouse's {round(sv)}ms for the "
+                      "whole insight, prorated by wasted bytes.")
+        out.append({
+            "id": "cache-insight",
+            "title": "Use efficient cache lifetimes (theme assets)",
+            "headline": f"{len(theme)} theme asset(s) with a short cache lifetime",
+            "severity": severity(theme_sv, score),
+            "estimated_savings_ms": round(theme_sv),
+            "score": score,
+            "owner": "theme",
+            "evidence": ev,
+        })
+    if other:
+        groups = sorted(other.values(), key=lambda g: -g["wasted"])
+        ev = []
+        for g in groups[:MAX_THIRD_PARTIES]:
+            route = f" | {g['route'][:90]}" if g["route"] else ""
+            ev.append(f"{g['app']} [{g['owner']}]: {g['files']} file(s), "
+                      f"{round(g['wasted'] / 1024)}KB, ttl {', '.join(sorted(g['ttls']))}{route}")
+        if len(groups) > MAX_THIRD_PARTIES:
+            ev.append(f"... and {len(groups) - MAX_THIRD_PARTIES} more")
+        vendor_ms = round(sv * (1 - share))
+        out.append({
+            "id": "cache-insight",
+            "title": "Cache lifetimes set by third parties (not theme-fixable)",
+            "headline": (f"{len(groups)} owner(s) set their own Cache-Control. Route to each "
+                         f"vendor; not ranked" + (f" (~{vendor_ms}ms of Lighthouse's estimate)"
+                                                  if vendor_ms else "")),
+            "severity": "P3",
+            "estimated_savings_ms": 0,
+            "vendor_savings_ms": vendor_ms,
+            "score": score,
+            "owner": "mixed" if len({g["owner"] for g in groups}) > 1 else groups[0]["owner"],
+            "evidence": ev,
+        })
+    return out
 
 
 def third_party_finding(audit, apps):
